@@ -1,22 +1,135 @@
 {
-  "simulation": {
-    "duration_s": 20,
-    "repeats": 10,
-    "eeg_rates_hz": [500, 512, 731.5, 1000, 2048],
-    "eeg_channels": [32, 64, 128],
-    "sensors": [
-      {"name": "eeg", "kind": "EEG", "rate": 512, "channels": 32},
-      {"name": "emg", "kind": "EMG", "rate": 2000, "channels": 8},
-      {"name": "imu", "kind": "IMU", "rate": 70, "channels": 9}
+  "label": "",
+  "mode": "simulated",
+  "test": "sync",
+  "duration": 10,
+  "repeats": 1,
+  "senders": [
+    {
+      "name": "EEG",
+      "kind": "EEG",
+      "channels": 32,
+      "rate": 1000,
+      "offset_s": 0,
+      "ppm": 0
+    },
+    {
+      "name": "IMU",
+      "kind": "IMU",
+      "channels": 6,
+      "rate": 128,
+      "offset_s": 0.2,
+      "ppm": 0
+    },
+    {
+      "name": "EMG 01",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512,
+      "offset_s": 0.4,
+      "ppm": 0
+    },
+    {
+      "name": "EMG 02",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512,
+      "offset_s": 0.46,
+      "ppm": 0
+    },
+    {
+      "name": "EMG 03",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512,
+      "offset_s": 0.52,
+      "ppm": 0
+    },
+    {
+      "name": "EMG 04",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512,
+      "offset_s": 0.58,
+      "ppm": 0
+    },
+    {
+      "name": "EMG 05",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512,
+      "offset_s": 0.64,
+      "ppm": 0
+    },
+    {
+      "name": "EMG 06",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512,
+      "offset_s": 0.7,
+      "ppm": 0
+    },
+    {
+      "name": "EMG 07",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512,
+      "offset_s": 0.76,
+      "ppm": 0
+    },
+    {
+      "name": "EMG 08",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512,
+      "offset_s": 0.82,
+      "ppm": 0
+    },
+    {
+      "name": "EMG 09",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512,
+      "offset_s": 0.88,
+      "ppm": 0
+    },
+    {
+      "name": "EMG 10",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512,
+      "offset_s": 0.94,
+      "ppm": 0
+    },
+    {
+      "name": "Sensor",
+      "kind": "Sensor",
+      "channels": 1,
+      "rate": 50,
+      "offset_s": 1.0,
+      "ppm": 0
+    }
+  ],
+  "real": [],
+  "sweep": {
+    "channels": [
+      8,
+      16,
+      32,
+      64
+    ],
+    "rates": [
+      250,
+      500,
+      1000,
+      2000
     ]
   },
-  "receiver": {
-    "read_hz": 2048,
-    "buffer_s": 60
-  },
-  "real_eeg": {
-    "stream_name": "EE225-020034-000905_on_DESKTOP-U197OKE",
-    "marker_name": "",
-    "duration_s": 600
+  "limits": {
+    "drift_ppm": 100,
+    "drift_ms": 2,
+    "latency_ms": 5,
+    "age_ms": 15,
+    "sync_ms": 5
   }
 }

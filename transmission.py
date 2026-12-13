@@ -1,122 +1,71 @@
-"""Generate signals, add known marker effects, and send samples through LSL."""
+"""Instrumented numeric LSL outlets with independent acquisition schedules."""
 
-import json
-import time
+import math
 
 import numpy as np
 from pylsl import StreamInfo, StreamOutlet, local_clock
 
-EFFECT_DELAY = 0.2
-EFFECT_WIDTH = 0.08
-AMPLITUDE = {"EEG": 60.0, "EMG": 140.0, "IMU": 3.0}
+
+def frequency(spec):
+    """Positive ppm means a faster oscillator."""
+    return spec["rate"] * (1 + spec.get("ppm", 0) * 1e-6)
 
 
-def marker_events(duration):
-    """A, B and C repeat every two seconds."""
-    events = []
-    for label, first, strength in [("A", 0.3, 1), ("B", 0.9, -1), ("C", 1.5, 0.6)]:
-        for stamp in np.arange(first, duration, 2.0):
-            events.append({"label": label, "time": float(stamp), "strength": strength})
-    return sorted(events, key=lambda event: event["time"])
+def sample_count(spec, duration):
+    # The acquisition window is half-open: [start, start + duration).
+    samples = frequency(spec) * duration
+    # Decimal input such as 1.1 s at 100 Hz can round to 110.00000000000001.
+    return math.ceil(samples - 2 * math.ulp(samples))
 
 
-def signal(sensor, indices, events=()):
-    """The same formula is used for sending and checking simulated changes."""
-    t = np.asarray(indices)[:, None] / sensor["rate"]
-    channel = np.arange(sensor["channels"])[None, :]
-    kind = sensor["kind"]
+def signal(spec, indices):
+    """Deterministic physical-time waveforms, reproducible at arbitrary sample indices."""
+    rate = frequency(spec)
+    t = np.asarray(indices, dtype=np.float64)[:, None] / rate
+    c = np.arange(spec["channels"])[None, :]
+    phase = c * 0.21
+    kind = spec.get("kind", "").upper()
+
+    def wave(hz):
+        return np.sin(2 * np.pi * np.minimum(hz, 0.42 * rate) * t + phase)
+
     if kind == "EEG":
-        values = 20 * np.sin(2 * np.pi * (8 + channel % 5) * t)
-        values += 8 * np.sin(2 * np.pi * 22 * t + 0.1 * channel)
+        values = 18 * wave(8 + c % 5) + 6 * wave(22) + 4 * wave(2.3)
     elif kind == "EMG":
-        values = 70 * np.sin(2 * np.pi * (85 - channel % 5) * t)
-        values *= 0.2 + 0.8 * np.sin(2 * np.pi * 0.7 * t) ** 2
+        envelope = 0.15 + 0.85 * wave(0.7) ** 2
+        values = envelope * (65 * wave(78 + c % 8) + 25 * wave(123))
     elif kind == "IMU":
-        values = np.sin(2 * np.pi * (0.7 + 0.1 * (channel % 3)) * t)
+        values = wave(0.7 + 0.13 * (c % 3)) + 0.12 * wave(3.2)
     else:
-        raise ValueError(f"Unknown sensor kind: {kind}")
-    for event in events:
-        onset = event["time"] + EFFECT_DELAY
-        active = (t >= onset) & (t < onset + EFFECT_WIDTH)
-        values += AMPLITUDE[kind] * event["strength"] * active
+        values = wave(1.3) + 0.26 * wave(4.5)
     return values.astype(np.float32)
 
 
-def send(sensors, duration, identity, ready, finished, destination):
-    """Run in a separate process. Wait until the receiver is ready to read."""
-    outlets = {}
-    saved = {}
-    for sensor in sensors:
-        name = sensor["name"]
-        info = StreamInfo(
-            f"{identity}_{name}",
-            sensor["kind"],
-            sensor["channels"] + 2,
-            sensor["rate"],
-            "double64",
-            f"{identity}:{name}",
-        )
-        outlets[name] = StreamOutlet(info)
-        saved[name] = {
-            key: [] for key in ("values", "timestamps", "push_times", "index", "counter")
-        }
-    markers = StreamOutlet(
-        StreamInfo(f"{identity}_markers", "Markers", 1, 0, "string", f"{identity}:markers")
+def create_outlet(spec, identity):
+    # Both diagnostics are doubles: index and clock immediately before push.
+    info = StreamInfo(
+        f"{identity}-{spec['name']}", spec.get("kind", "Signal"),
+        spec["channels"] + 2, spec["rate"], "double64", identity,
     )
-    if not ready.wait(30):
-        raise TimeoutError("Receiver did not finish connecting")
-    start = local_clock() + 0.2
-    events = marker_events(duration)
-    schedule = [{"label": "start", "time": 0}] + events + [{"label": "end", "time": duration}]
-    next_sample = {sensor["name"]: 0 for sensor in sensors}
-    marker_index = 0
-    marker_times, marker_values = [], []
-    try:
-        while not finished.is_set():
-            due = [
-                (next_sample[s["name"]] / s["rate"], s)
-                for s in sensors
-                if next_sample[s["name"]] < int(np.ceil(duration * s["rate"]))
-            ]
-            if marker_index < len(schedule):
-                due.append((schedule[marker_index]["time"], None))
-            if not due:
-                break
-            counter, sensor = min(due, key=lambda item: item[0])
-            stamp = start + counter
-            time.sleep(max(0, stamp - local_clock()))
-            if sensor is None:
-                label = schedule[marker_index]["label"]
-                markers.push_sample([label], timestamp=stamp)
-                marker_times.append(stamp)
-                marker_values.append([label])
-                marker_index += 1
-                continue
-            name = sensor["name"]
-            index = next_sample[name]
-            values = signal(sensor, [index], events)[0]
-            pushed = local_clock()
-            # Only simulated packets add these two verification channels.
-            packet = [*values.tolist(), index, counter]
-            outlets[name].push_sample(packet, timestamp=stamp)
-            for key, value in zip(saved[name], (values, stamp, pushed, index, counter)):
-                saved[name][key].append(value)
-            next_sample[name] += 1
-    except KeyboardInterrupt:
-        pass
-    arrays = {
-        f"{name}__{key}": np.asarray(values)
-        for name, fields in saved.items()
-        for key, values in fields.items()
-    }
-    for sensor in sensors:
-        key = sensor["name"] + "__values"
-        arrays[key] = arrays[key].reshape(-1, sensor["channels"])
-    arrays.update(
-        start=np.array(start),
-        events=np.array(json.dumps(events)),
-        markers__timestamps=np.asarray(marker_times),
-        markers__values=np.asarray(marker_values, dtype=str).reshape(-1, 1),
-    )
-    np.savez_compressed(destination, **arrays)
-    finished.wait(30)  # Keep outlets alive until the receiver has drained them.
+    return StreamOutlet(info, max_buffered=max(1, math.ceil(2 / spec["rate"])))
+
+
+def send(outlet, spec, start, duration, cancel):
+    """One thread per outlet. Timestamp each sample even inside a chunk."""
+    rate = frequency(spec)
+    count = sample_count(spec, duration)
+    chunk = max(1, round(0.004 * rate))
+    sent = 0
+    while sent < count and not cancel.is_set():
+        indices = np.arange(sent, min(count, sent + chunk))
+        timestamps = start + indices / rate
+        packet = np.empty((len(indices), spec["channels"] + 2), dtype=np.float64)
+        packet[:, :-2] = signal(spec, indices)
+        packet[:, -2] = indices
+        # Do not publish a sample before its nominal acquisition instant.
+        if cancel.wait(max(0.0, timestamps[-1] - local_clock())):
+            break
+        packet[:, -1] = local_clock()
+        outlet.push_chunk(packet, timestamp=timestamps.tolist())
+        sent += len(indices)
+    return sent

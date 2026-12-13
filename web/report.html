@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en-US">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>LSL performance report</title>
+<style>/*THEME*//*SHEETCSS*/</style></head>
+<body>
+<div class="sheetbuttons"><button onclick="document.body.classList.remove('brief');plots()">Back to details</button><button onclick="print()">Print / Save PDF</button></div>
+<!--SHEET-->
+<main>
+<header>
+<div class="row"><strong class="logo"><svg width="30" height="30" viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#6248ec"/><path d="M7 21h5l3-10 5 19 4-23 4 19 2-5h3" stroke="white" fill="none" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg> LSL Bench</strong><span id="stamp"></span></div>
+<div class="row"><h1 id="title"></h1><div class="row"><button id="onepage" onclick="document.body.classList.add('brief');window.scrollTo(0,0)">One-page summary</button><button id="print" onclick="window.print()">Print trial</button></div></div>
+<div id="overview"></div>
+</header>
+<section id="matrix" hidden></section>
+<div class="row pick"><h2 id="heading"></h2><select aria-label="Trial" id="round"></select></div>
+<div id="body"></div>
+<footer><details id="method"><summary>Method and pass criteria</summary><div id="methodtext"></div></details>
+<details><summary>Interpretation and correction options</summary><div id="tips"></div></details></footer>
+</main>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>/*LOGIC*/
+/*SHEETJS*/</script>
+</body></html>

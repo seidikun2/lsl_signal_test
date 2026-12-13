@@ -1,157 +1,260 @@
-"""Start here: choose simulation, real EEG capture, or XDF comparison."""
-
+"""LSL Bench • Local acquisition and performance reports."""
 import argparse
 import json
 import multiprocessing as mp
+import re
 import sys
-import tempfile
-import uuid
-from itertools import product
+import threading
+import time
+import webbrowser
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
-import numpy as np
-
-sys.dont_write_bytecode = True
-
-import analysis
-import reception
-import transmission
+import summary
+from bench import execute
+from settings import BASE, read_config, validate
 
 
-def simulation_plan(settings):
-    """EEG first; adding sensors is a separate experiment with fixed native rates."""
-    if not settings["sensors"] or settings["sensors"][0]["name"] != "eeg":
-        raise ValueError("Keep the EEG sensor first in simulation.sensors")
-    names = [sensor["name"] for sensor in settings["sensors"]]
-    if len(names) != len(set(names)) or "markers" in names:
-        raise ValueError("Sensor names must be unique; markers is reserved")
-    plan = []
-    for rate, channels in product(settings["eeg_rates_hz"], settings["eeg_channels"]):
-        sensor = {"name": "eeg", "kind": "EEG", "rate": rate, "channels": channels}
-        for _ in range(settings["repeats"]):
-            plan.append(("EEG only", [sensor]))
-    for count in range(1, len(settings["sensors"]) + 1):
-        for _ in range(settings["repeats"]):
-            plan.append(("Additional streams", settings["sensors"][:count]))
-    return plan
+def run_id():
+    return datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:6]
 
 
-def simulate(sensors, duration, receiver):
-    """The sender is a separate process; this process receives and saves data."""
-    context = mp.get_context("spawn")
-    ready, finished = context.Event(), context.Event()
-    identity = uuid.uuid4().hex[:10]
-    specs = [{**sensor, "stream_name": f"{identity}_{sensor['name']}"} for sensor in sensors]
-    specs.append({"name": "markers", "stream_name": f"{identity}_markers"})
-    with tempfile.TemporaryDirectory() as temporary:
-        source = Path(temporary) / "sent.npz"
-        sender = context.Process(
-            target=transmission.send, args=(sensors, duration, identity, ready, finished, source)
-        )
-        sender.start()
+class Controller:
+    def __init__(self, cfg, directory):
+        self.cfg = cfg
+        self.directory = directory
+        self.lock = threading.RLock()
+        self.cancel = threading.Event()
+        self.state = {"phase": "idle"}
+        self.worker = None
+        self.closing = False
+
+    def snapshot(self):
+        with self.lock:
+            return dict(self.state)
+
+    def reports(self):
+        items = []
+        for f in sorted(self.directory.glob("*/index.json"), reverse=True):
+            if re.fullmatch(r"\d{8}-\d{6}-[a-f0-9]{6}", f.parent.name):
+                try:
+                    items.append(dict(json.loads(f.read_text(encoding="utf-8")), id=f.parent.name))
+                except (ValueError, OSError, TypeError):
+                    continue
+        return items
+
+    def start(self, cfg):
+        cfg = validate(cfg)
+        with self.lock:
+            if self.closing or self.worker and self.worker.is_alive():
+                raise ValueError("Wait for the previous test to finish.")
+            self.cancel.clear()
+            key = run_id()
+            self.cfg = cfg
+            self.state = dict(phase="running", id=key, progress=0, message="Preparing acquisition")
+            self.worker = threading.Thread(target=self._run, args=(cfg, key))
+            self.worker.start()
+            return self.snapshot()
+
+    def stop(self):
+        with self.lock:
+            if self.state["phase"] == "running":
+                self.state.update(phase="stopping", message="Closing connections")
+                self.cancel.set()
+            return self.snapshot()
+
+    def close(self):
+        with self.lock:
+            self.closing = True
+            self.stop()
+        if self.worker:
+            self.worker.join()
+
+    def _run(self, cfg, key):
+        def progress(i, total, fraction, message):
+            with self.lock:
+                if self.state["phase"] == "running":
+                    self.state.update(progress=(i - 1 + fraction) / total,
+                                      message=f"Trial {i}/{total} · {message}")
+
         try:
-            case = reception.record(specs, duration, receiver, ready)
+            result = execute(cfg, self.directory / key, self.cancel, progress)
+            with self.lock:
+                self.state.update(phase="done", status=result["status"], progress=1)
+        except Exception as exc:
+            with self.lock:
+                self.state.update(phase="error", message=str(exc))
+
+
+ASSETS = {"index.html": "text/html", "bench.css": "text/css", "app.js": "text/javascript",
+          "inter.woff2": "font/woff2", "icon.svg": "image/svg+xml"}
+DOWNLOADS = {"summary.html": "text/html", "report.html": "text/html", "metrics.json": "application/json",
+             "metrics.csv": "text/csv", "config.json": "application/json"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def reply(self, body, mime="application/json", status=200, name=None):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", mime + ("; charset=utf-8" if mime.startswith("text/") else ""))
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if name:
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def allowed(self):
+        return self.headers.get("Host", "") in {
+            f"{name}:{self.server.server_port}" for name in ("127.0.0.1", "localhost")}
+
+    def do_GET(self):
+        if not self.allowed():
+            return self.send_error(403)
+        target = urlsplit(self.path)
+        path = target.path
+        ctrl = self.server.ctrl
+        asset = path[1:] if path != "/" else "index.html"
+        if asset in ASSETS:
+            return self.reply((BASE / "web" / asset).read_bytes(), ASSETS[asset])
+        if path == "/api/config":
+            return self.reply(ctrl.cfg)
+        if path == "/api/state":
+            return self.reply(ctrl.snapshot())
+        if path == "/api/reports":
+            return self.reply(ctrl.reports())
+        if path == "/summary.html":
+            query = parse_qs(target.query)
+            ids = list(dict.fromkeys(query.get("id", [])))
+            known = {item["id"] for item in ctrl.reports()}
+            if not ids or not all(key in known for key in ids):
+                return self.send_error(400, "Select one or more completed reports.")
+            try:
+                runs = [summary.load_run(ctrl.directory / key) for key in ids]
+                content = summary.standalone(runs)
+            except (KeyError, OSError, ValueError, TypeError):
+                return self.send_error(400, "Could not read the selected results.")
+            name = "LSL-summary.html" if "download" in query else None
+            return self.reply(content.encode(), "text/html", name=name)
+        if path == "/api/discover":
+            try:
+                from reception import discover
+                return self.reply(discover())
+            except Exception as exc:
+                return self.reply({"error": str(exc)}, status=400)
+        match = re.fullmatch(r"/runs/(\d{8}-\d{6}-[a-f0-9]{6})/([a-z.]+)", path)
+        if match and match[2] in DOWNLOADS:
+            file = ctrl.directory / match[1] / match[2]
+            if file.is_file():
+                name = match[1] + "-" + file.name if target.query == "download" else None
+                return self.reply(file.read_bytes(), DOWNLOADS[file.name], name=name)
+        self.send_error(404)
+
+    def do_POST(self):
+        # A non-simple header plus strict Host checks prevent cross-site starts/stops.
+        if not self.allowed() or self.headers.get("X-Bench") != "1":
+            return self.send_error(403)
+        ctrl = self.server.ctrl
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= size <= 131072:
+                raise ValueError("Configuration file too large.")
+            payload = json.loads(self.rfile.read(size) or b"{}")
+            if self.path == "/api/run":
+                return self.reply(ctrl.start(payload))
+            if self.path == "/api/validate":
+                return self.reply(validate(payload))
+            if self.path == "/api/stop":
+                return self.reply(ctrl.stop())
+            if self.path == "/api/exit":
+                ctrl.close()
+                self.reply({"ok": True})
+                return self.server.shutdown()
+            self.send_error(404)
+        except (ValueError, TypeError, RecursionError) as exc:
+            self.reply({"error": str(exc)}, status=400)
+
+
+def serve(cfg, directory, port, browser):
+    import pylsl  # Validate the runtime library before showing the ready state.
+    ctrl = Controller(cfg, directory)
+    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
+        server.ctrl = ctrl
+        url = f"http://127.0.0.1:{server.server_port}/"
+        print(f"LSL Bench | liblsl {pylsl.library_version()} | {url}\nResults in {directory}", flush=True)
+        if browser:
+            webbrowser.open(url)
+        try:
+            server.serve_forever(poll_interval=.2)
+        except KeyboardInterrupt:
+            pass
         finally:
-            finished.set()
-            sender.join(timeout=10)
-            if sender.is_alive():
-                sender.terminate()
-                sender.join()
-        if source.exists():
-            with np.load(source, allow_pickle=False) as saved:
-                case["source_start"] = float(saved["start"])
-                case["events"] = json.loads(str(saved["events"]))
-                case["start"] = case["source_start"] + case["streams"]["eeg"]["initial_offset"]
-                for key in saved.files:
-                    if "__" in key:
-                        name, field = key.split("__")
-                        case["streams"][name]["sent_" + field] = saved[key]
-        if sender.exitcode != 0:
-            case["status"], case["error"] = "failed", f"Sender exit code: {sender.exitcode}"
-        return case
+            ctrl.close()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default=str(Path(__file__).with_name("config.json")))
-    parser.add_argument("--out", help="Fresh output directory")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--real-eeg", action="store_true", help="Receive the actual amplifier")
-    mode.add_argument(
-        "--compare-eeg", metavar="RECORDING", help="Compare a recordings.npz with XDF"
-    )
-    mode.add_argument("--list-streams", action="store_true", help="Show available LSL outlets")
-    parser.add_argument("--reference", help="Simultaneous LabRecorder XDF file")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--summary", nargs="+", type=Path, metavar="RESULTS",
+                       help="Combine completed results folders into a printable summary")
+    modes.add_argument("--run", action="store_true", help="Run the configuration without a browser")
+    modes.add_argument("--list-streams", action="store_true", help="List fixed-rate numeric LSL streams")
+    modes.add_argument("--broadcast", action="store_true", help="Broadcast simulated signals to another computer on the LAN")
+    parser.add_argument("--config", type=Path, default=BASE / "config.json")
+    parser.add_argument("--port", type=int, default=0, help="Local HTTP port (0 selects an available port)")
+    parser.add_argument("--no-browser", action="store_true", help="Do not open a browser automatically")
+    parser.add_argument("--out", type=Path, help="Results directory (must be empty with --run)")
     args = parser.parse_args()
-    if bool(args.compare_eeg) != bool(args.reference):
-        parser.error("Use --compare-eeg and --reference together")
     if args.list_streams:
-        reception.list_streams()
-        return
-    if args.compare_eeg:
-        cases = analysis.load_recordings(args.compare_eeg)
-        if len(cases) != 1 or cases[0]["simulated"]:
-            parser.error("Choose one recording made with --real-eeg")
-        analysis.compare_xdf(cases[0], args.reference)
-        analysis.write_report(Path(args.compare_eeg).parent, cases)
-        return
-    settings = json.loads(Path(args.config).read_text())
-    output = (
-        Path(args.out)
-        if args.out
-        else Path(__file__).with_name("results-real" if args.real_eeg else "results")
-    )
-    if output.exists() and any(output.iterdir()):
-        parser.error("Output must be empty; use --out with a new directory")
-    receiver = settings["receiver"]
-    if not np.isfinite(receiver["read_hz"]) or receiver["read_hz"] <= 0 or receiver["buffer_s"] < 1:
-        parser.error("Reading rate and buffer size must be positive")
-    if args.real_eeg and (
-        not np.isfinite(settings["real_eeg"]["duration_s"])
-        or settings["real_eeg"]["duration_s"] <= 0
-    ):
-        parser.error("Real EEG duration must be positive and finite")
-    cases = []
+        from reception import discover
+        print(json.dumps(discover(2), indent=2, ensure_ascii=False))
+        return 0
+    base = Path(sys.executable).parent if getattr(sys, "frozen", False) else BASE
     try:
-        if args.real_eeg:
-            case = reception.record_real(settings["real_eeg"], receiver)
-            case.update(id="real", group="Real EEG")
-            cases.append(case)
-        else:
-            simulation = settings["simulation"]
-            if (
-                not np.isfinite(simulation["duration_s"])
-                or simulation["duration_s"] <= 0
-                or not isinstance(simulation["repeats"], int)
-                or simulation["repeats"] < 1
-            ):
-                parser.error("Duration and repetitions must be positive")
-            plan = simulation_plan(simulation)
-            for _, sensors in plan:
-                for sensor in sensors:
-                    if (
-                        not np.isfinite(sensor["rate"])
-                        or sensor["rate"] <= 0
-                        or not isinstance(sensor["channels"], int)
-                        or sensor["channels"] < 1
-                    ):
-                        parser.error(
-                            "Sensor rates must be positive; channel counts must be positive integers"
-                        )
-            for number, (group, sensors) in enumerate(plan, 1):
-                print(f"[{number}/{len(plan)}] {group}", flush=True)
-                case = simulate(sensors, simulation["duration_s"], receiver)
-                case.update(id=f"case_{number:03}", group=group)
-                cases.append(case)
-                if case["status"] != "completed":
-                    break
-        if cases and cases[-1]["status"] in ("failed", "incomplete"):
-            raise RuntimeError(cases[-1]["error"] or "Recording did not finish")
-    finally:
-        if cases:
-            analysis.save_recordings(output, cases)
-            analysis.write_report(output, cases)
+        if args.summary:
+            target = args.out or base / "results" / run_id()
+            target.mkdir(exist_ok=True, parents=True)
+            content = summary.standalone([summary.load_run(path) for path in args.summary])
+            with (target / "summary.html").open("x", encoding="utf-8") as file:
+                file.write(content)
+            print(target / "summary.html")
+            return 0
+        cfg = read_config(args.config)
+        if args.broadcast:
+            from lan import broadcast
+            broadcast(cfg)
+            return 0
+        if not args.run:
+            serve(cfg, args.out or base / "results", args.port, not args.no_browser)
+            return 0
+        target = args.out or base / "results" / run_id()
+        last = 0
+
+        def update(i, total, fraction, message):
+            nonlocal last
+            if time.monotonic() - last >= 1 or fraction in (0, 1):
+                print(f"[{i}/{total}] {message}", flush=True)
+                last = time.monotonic()
+
+        data = execute(cfg, target, threading.Event(), update)
+        print(f"{data['status']} | {target / 'report.html'}")
+        return {"pass": 0, "fail": 1, "unknown": 3, "cancelled": 130}[data["status"]]
+    except KeyboardInterrupt:
+        return 130
+    except (ValueError, RuntimeError, OSError, OverflowError) as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":
-    main()
+    mp.freeze_support()
+    sys.exit(main())

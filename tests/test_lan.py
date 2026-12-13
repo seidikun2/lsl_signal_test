@@ -1,0 +1,41 @@
+"""Exercise the two-computer protocol locally with ordinary LSL outlets."""
+
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+
+from lan import broadcast
+from reception import capture, discover
+from settings import read_config
+
+
+def test_broadcast_two_external_streams_without_instrumentation():
+    token = uuid.uuid4().hex
+    config = read_config()
+    config["senders"] = [
+        dict(name=token + "A", kind="EEG", channels=4, rate=255.5),
+        dict(name=token + "B", kind="IMU", channels=3, rate=50, offset_s=0.1),
+    ]
+    stop = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        producer = pool.submit(broadcast, config, stop)
+        try:
+            requests = [s for s in discover() if s["name"].startswith(token)]
+            assert len(requests) == 2
+            assert len({s["source_id"] for s in requests}) == 2
+            requests.sort(key=lambda s: s["name"])
+            data = capture(requests, 0.5, False, threading.Event(), lambda *_: None)
+            for stream, cfg in zip(data, config["senders"]):
+                assert stream["name"] == cfg["name"]
+                assert stream["rate"] == cfg["rate"]
+                assert stream["values"].shape[1] == cfg["channels"]
+                assert "pushed" not in stream and "index" not in stream
+                assert len(stream["timestamps"]) > 2
+                np.testing.assert_allclose(np.diff(stream["timestamps"]), 1 / cfg["rate"],
+                                           rtol=0, atol=1e-7)
+        finally:
+            stop.set()
+            producer.result(timeout=5)
+    assert not any(s["name"].startswith(token) for s in discover(0.55))

@@ -1,93 +1,96 @@
-# LSL signal check
+# LSL Bench
 
-Start with **`main.py`**. The project has four Python files:
+Run a repeatable Lab Streaming Layer (LSL) test on a local computer, test the LAN with a second computer, or inspect several live device streams at once. The browser interface runs locally. No account or cloud upload is required.
 
-| File | Responsibility |
+[Example one-page report](examples/test-summary.pdf) · [Two-computer test](docs/network.md) · [Building executables](docs/distribution.md) · [Measurement guide](docs/measurements.md) · [Review prompt](docs/review-prompt.md)
+
+## Start here
+
+| Distribution | How to start |
 | --- | --- |
-| `main.py` | Read the settings and run the chosen experiment |
-| `transmission.py` | Generate simulated EEG, EMG, IMU and markers |
-| `reception.py` | Receive simulated or real LSL outlets |
-| `analysis.py` | Save data, compare samples and produce plots |
+| Extracted executable | Open `LSL-Bench.exe` on Windows or run `./LSL-Bench` in a terminal on Linux or macOS. |
+| Windows clone | Install Python 3.12 x64, then open `start.cmd`. |
+| Linux or macOS clone | Install Python 3.12 with pip and venv, then run `sh start.sh`. |
 
-Use the Python interpreter that already works in VS Code. Settings are in
-**`config.json`**. Install the dependencies only if needed:
+Use a writable directory. Source launchers download pinned packages on first use. If the browser does not open, use the local address printed in the terminal. The service listens only on this computer. Keep the terminal open while testing.
 
-```bash
-python -m pip install -r requirements.txt
+### Linux, macOS and VS Code
+
+From a terminal, clone the repository once and start the application from its folder.
+
+```sh
+git clone https://github.com/seidikun2/lsl_signal_test.git
+cd lsl_signal_test
+sh start.sh
 ```
 
-## Simulated signals
+For an existing clone, open the repository folder in VS Code. In **Terminal → New Terminal**, run `git pull --ff-only` on the main branch and then `sh start.sh`. The current directory should contain `start.sh`, `main.py` and `requirements.txt`.
 
-```bash
+If `pyenv` reports `python: command not found`, the launcher can still use an installed Python 3.12. It checks `python3.12` and falls back to the latest installed 3.12 reported by pyenv. Your global Python setting stays unchanged. To choose a specific installed version, run `PYENV_VERSION=3.12.16 sh start.sh` before the first launch, substituting your own version.
+
+The launcher installs packages into `.venv-bench`. For the VS Code Run button, use **Python: Select Interpreter** and choose `.venv-bench/bin/python` after the first launch. On Windows choose `.venv-bench\Scripts\python.exe`.
+
+### First measurement
+
+1. Select **Simulated → Synchronization** and click **Start test** for a ten-second baseline per sender. The staggered starts add one second to the collection window.
+2. Open **View report**. Select a stream or trial and use **+**, **−** and the slider to inspect the plots. Use the expandable sections for methods and correction options.
+3. In **Reports**, select one or several runs. **One-page summary** shows pass counts, test settings, limits, and flagged measurements. Choose **Print / Save PDF** with A4 paper. **Summary HTML** saves an offline copy. Very large selections shrink to fit, so split them by setup for easier reading.
+4. Save the settings from **Settings → Save configuration**. Use **Import JSON** to repeat the setup. Add a test name to distinguish sites, hardware or network conditions.
+
+### Choose a test
+
+| Test | What to set | What it checks |
+| --- | --- | --- |
+| Simulated · Synchronization | Edit a sender with the pencil. Expand EMG to edit the ten sources separately. | Simultaneous capture, waveform integrity, rate error, relative sampling phase, sample age and transport on one computer. |
+| Simulated · Stress test | Enter channel counts and rates as lists or inclusive `start:end:step` ranges. Set duration and repeats. | One synthetic sender per combination. Every repeat must pass to qualify that combination. |
+| Live LSL | Start fixed-rate numeric LSL sources. Use **Scan network** or enter the exact stream name, optional source ID, channel count and sampling rate. | Connection, continuity, apparent rate and sample age. For physical synchronization, record the same digital pulses in each source and set the one-based pulse channel on each. |
+| Two computers | Run `--broadcast` on computer A. Select those senders in **Live LSL** on B. | Network discovery and delivery under actual LAN conditions. See [network test](docs/network.md). |
+
+The starting profile has 13 independent senders and 49 measurement channels. It includes a 32-channel EEG at 1,000 Hz, a six-channel IMU at 128 Hz, ten one-channel EMGs at 512 Hz and a one-channel sensor at 50 Hz. The IMU channel count and EMG grouping are editable assumptions. Offsets control the first sample. All simulated outlets are announced before streaming so the receiver can connect.
+
+The default limits are illustrative. Specify the application budget before testing. A successful local simulation does not establish a hardware clock specification or available Wi-Fi capacity. Short sweeps are useful for screening. Repeat the boundary settings under representative load for longer periods.
+
+### Shutdown and ports
+
+**Stop test** cancels the active trial and keeps completed trials. Each trial uses a separate acquisition process and fresh simulation IDs. Receivers close and the process exits before the next trial opens. External outlets remain under their owner's control. Stop a separate broadcast with Ctrl+C. Scan again to check that its IDs disappeared.
+
+Use the power button or Ctrl+C to stop the local service. Closing the browser tab leaves the service active. A TCP socket in TIME_WAIT alone does not mean an outlet is still advertising. Check the owning process and stream ID before taking action. Never shut down unrelated senders.
+
+### Command line
+
+Use the launcher or packaged executable in place of `python main.py` where convenient.
+
+```sh
 python main.py
+python main.py --list-streams
+python main.py --run --config config.json --out results/baseline
+python main.py --run --config examples/known-drift.json --out results/drift
+python main.py --summary results/baseline results/drift --out results/combined
+python main.py --no-browser --port 3030
 ```
 
-EEG is tested first at different rates and channel counts. A separate experiment
-adds EEG, then EMG, then IMU, keeping their native rates at **512/2000/70 Hz**.
-Decimal rates are supported. A/B/C markers cause known changes 200 ms later.
-The sender transmits individual samples; one receiver reads every stream with a
-common target of 2048 cycles/s. Actual read times are saved.
+The drift profile deliberately exceeds acceptance limits. CLI exit codes from Python and the executable are 0 for pass, 1 for fail, 2 for invalid usage, 3 for inconclusive and 130 for interruption. Use an empty target with `--run`. The app indexes automatically named result folders. Custom CLI paths can be opened directly or combined with `--summary`.
 
-## Real eego mylab and LabRecorder
+### Results and confidentiality
 
-Start the device LSL outlet. In LabRecorder, select the same EEG and optional
-PsychoPy marker outlets, and start recording an XDF. Then run Python:
+The application saves a separate folder per test under `results/` by default.
 
-```bash
-python main.py --real-eeg
+| File | Contents |
+| --- | --- |
+| `summary.html` | Printable decision sheet with measurements by source or load. No signal samples. |
+| `report.html` | Offline dashboard with a one-page view, signal excerpts, delay and drift plots, and per-trial diagnostics. |
+| `metrics.csv` | Stream measurements with trial and synchronization decisions. |
+| `metrics.json` | Measurements, decision evidence and bounded plot data. |
+| `config.json` | Reusable profile, including configured source IDs. |
+| `index.json`, `overview.json` | Local history and aggregate report inputs. |
+
+Use the summary PDF for external review. Check names and results before sharing. The detailed HTML includes waveform excerpts and browser display code. The executable contains inspectable application resources. Neither packaging nor a collapsed section protects trade secrets. Full raw recordings and the earlier XDF comparison workflow are outside this version. Use a separate recorder if you need those data. Old configuration and NPZ files are not input formats for this release.
+
+### Validation
+
+```sh
+python -m pip install -r requirements.txt pytest
+python -m pytest -q
 ```
 
-The stream name is already configured. The capture lasts 60 seconds; Ctrl+C saves
-a shorter capture. To find outlet names, run `python main.py --list-streams`.
-Set `real_eeg.marker_name` if more than one marker outlet is present.
-
-Stop LabRecorder after Python finishes. Compare the two recordings:
-
-```bash
-python -m pip install pyxdf
-python main.py --compare-eeg results-real/recordings.npz --reference /path/to/session.xdf
-```
-
-The comparison preserves original timestamps and checks channels, values and
-markers in the shared recording range. It does not shift curves, resample or
-change units. Real EEG receives no artificial response. This checks two LSL
-recordings; a physical stimulus-onset check needs a recorded trigger or sensor.
-
-Repeated or backward timestamps no longer stop the report. The terminal and
-report identify which recording contains them. Equal repeated-time blocks can
-be compared in their recorded sample order. Unequal blocks, partial EEG blocks
-at capture edges and conflicting clock matches are marked **ambiguous**, not
-counted as proven loss. No timestamps or source arrays are changed. The report
-shows how many samples were actually compared; zero value difference applies
-only to those matched samples. A clock going backwards also affects the delay
-curve, so it is not proof that the receiving buffer is filling. Missing counts
-remain unknown in that case. The matched-value plot uses recorded sample order,
-not reconstructed time; a source live view is omitted when its times repeat or
-go backwards. No new capture is needed to inspect these checks.
-
-## Results
-
-Open **`results/summary.html`**, or **`results-real/summary.html`** for real EEG.
-Plots and tables are in English. EEG and additional streams have separate
-sections. The maps appear first; detailed signal plots expand below them.
-
-The first signal plot keeps every recorded sample at its sample time. The second
-is a live view on a fixed 2048 Hz display clock, holding the latest available
-value. The third shows the measured delay. Thick marker plots use the same color
-per marker: solid/filled means source, dashed/hollow means received. Real marker
-source times are mapped with LSL clock correction.
-
-Each run creates **one folder with four files**: `recordings.npz`, `summary.html`,
-`metrics.csv`, and `markers.csv`. The NPZ holds arrays and JSON metadata without
-pickle. XDF comparison updates the report and CSV files, preserving the raw NPZ.
-NPZ recordings from the earlier project require that earlier version of the code.
-Use a fresh output directory for another run:
-
-```bash
-python main.py --out results-new
-python main.py --real-eeg --out results-real-02
-```
-
-Rates need not be integer multiples. Each sensor has its own sampling instants;
-the buffer holds samples until reading, while timestamps and clock correction
-keep their positions in time. Missing data are distinguished from measured zeros.
+Tests include known positive and negative drift, multirate pulses with sampling uncertainty, corrupted values, delivery pauses, ambiguous names, trial cancellation and repeated real LSL socket use. The [example results](examples/README.md) describe what was measured during development. For signed distribution or other operating systems, follow the [build guide](docs/distribution.md).

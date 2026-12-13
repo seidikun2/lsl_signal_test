@@ -1,0 +1,206 @@
+"""One spawned worker per case. Only the supervisor persists results and owns the UI."""
+import csv
+import json
+import multiprocessing as mp
+import signal
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from settings import BASE, plan
+import summary
+
+
+def _worker(pipe, stop, specs, duration, simulated, limits):
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        from reception import capture
+        from analysis import analyze
+
+        def progress(fraction, message):
+            pipe.send(("progress", (fraction, message)))
+
+        streams = capture(specs, duration, simulated, stop, progress)
+        if stop.is_set():
+            raise InterruptedError()
+        progress(1, "Checking signals")
+        result = analyze(streams, simulated, limits)
+        for row, spec in zip(result["streams"], specs):
+            row.update(kind=spec["kind"], offset_s=spec["offset_s"], ppm=spec["ppm"],
+                       trigger=spec["trigger"])
+        pipe.send(("result", result))
+    except InterruptedError:
+        if not stop.is_set():
+            pipe.send(("cancelled", None))
+    except Exception as exc:
+        if not stop.is_set():
+            # Only validation/transport messages are intended for an external report.
+            message = str(exc) if isinstance(exc, (ValueError, RuntimeError, LookupError)) else ""
+            pipe.send(("error", message or "Data collection failed. Verify the source and retry."))
+    finally:
+        pipe.close()
+
+
+def failure(message):
+    return dict(status="fail", error=message, streams=[], sync={"status": "na", "max_ms": None})
+
+
+def run_case(cfg, specs, cancel, progress):
+    ctx = mp.get_context("spawn")
+    read, write = ctx.Pipe(duplex=False)
+    stop = ctx.Event()
+    child = ctx.Process(target=_worker, args=(
+        write, stop, specs, cfg["duration"], cfg["mode"] == "simulated", cfg["limits"]))
+    child.start()
+    write.close()
+    deadline = time.monotonic() + 60 + cfg["duration"] + max(s["offset_s"] for s in specs)
+    result = failure("The acquisition process ended without returning data.")
+    forced = False
+    try:
+        while True:
+            if cancel.is_set():
+                stop.set()
+                result = None
+                break
+            if time.monotonic() > deadline:
+                stop.set()
+                result = failure("Acquisition or analysis timed out.")
+                break
+            if read.poll(.1):
+                try:
+                    kind, data = read.recv()
+                except EOFError:
+                    break
+                if kind == "progress":
+                    progress(*data)
+                    continue
+                result = failure(data) if kind == "error" else data
+                break
+            if not child.is_alive():
+                break
+    finally:
+        stop.set()
+        # A cancellation may race the last (large) metrics message. Drain it
+        # while the worker is closing, so send() never waits on a full pipe.
+        until = time.monotonic() + 3
+        while child.is_alive() and time.monotonic() < until:
+            if read.poll(.05):
+                try:
+                    read.recv()
+                except EOFError:
+                    break
+        child.join(timeout=max(0, until - time.monotonic()))
+        read.close()
+        if child.is_alive():
+            forced = True
+            child.terminate()
+            child.join(timeout=2)
+        if child.is_alive():
+            child.kill()
+            child.join()
+        code = child.exitcode
+        child.close()
+    if result is not None:
+        if forced or code:
+            result.update(status="fail", error=result.get("error") or
+                          "The acquisition process required a forced shutdown or exited with an error.")
+        result["cleanup"] = "forced" if forced else ("error" if code else "clean")
+    return result
+
+
+def summarize(cfg, cases, cancelled):
+    """Do not infer a maximum between tested settings or approve partial repeats."""
+    total = len(plan(cfg))
+    status = ("cancelled" if cancelled else "fail" if any(c["status"] == "fail" for c in cases)
+              else "unknown" if len(cases) != total or any(c["status"] != "pass" for c in cases)
+              else "pass")
+    grid = []
+    if cfg["test"] == "stress":
+        for specs in plan(cfg)[::cfg["repeats"]]:
+            c, r = specs[0]["channels"], specs[0]["rate"]
+            rows = [v for v in cases if (v["channels"], v["rate"]) == (c, r)]
+            state = ("fail" if any(v["status"] == "fail" for v in rows)
+                     else "pass" if len(rows) == cfg["repeats"] and all(v["status"] == "pass" for v in rows)
+                     else "unknown")
+            grid.append(dict(channels=c, rate=r, load=c * r, status=state,
+                             rounds=[v["number"] for v in rows]))
+    return dict(status=status, planned=total, grid=grid,
+                max_pass=max((p["load"] for p in grid if p["status"] == "pass"), default=None),
+                min_fail=min((p["load"] for p in grid if p["status"] == "fail"), default=None))
+
+
+def _write(path, content):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(content, encoding="utf-8")
+    tmp.replace(path)
+
+
+def export(directory, data):
+    raw = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    _write(directory / "metrics.json", raw)
+    overview = summary.compact(data)
+    _write(directory / "overview.json", json.dumps(overview, ensure_ascii=False, allow_nan=False))
+    _write(directory / "summary.html", summary.standalone([overview]))
+    # The distributable report is self-contained. No paths, source IDs or executable backend.
+    web = BASE / "web"
+    html = (web / "report.html").read_text(encoding="utf-8")
+    html = html.replace("/*THEME*/", (web / "report.css").read_text(encoding="utf-8"))
+    html = html.replace("/*LOGIC*/", (web / "report.js").read_text(encoding="utf-8"))
+    html = html.replace("/*SHEETCSS*/", (web / "summary.css").read_text(encoding="utf-8"))
+    html = html.replace("/*SHEETJS*/", (web / "summary.js").read_text(encoding="utf-8"))
+    # Insert generated content last, so text such as template markers stays literal.
+    head, tail = html.split("<!--SHEET-->")
+    html = head + summary.sheet([overview]) + tail.replace("/*DATA*/", raw.replace("<", "\\u003c"))
+    _write(directory / "report.html", html)
+    columns = ["number", "status", "name", "channels", "rate", "rate_hz", "count", "sent",
+               "missing", "drift_ppm", "drift_ms", "peak_drift_ms", "latency_ms", "age_ms",
+               "age_max_ms", "latency_max_ms", "max_silence_ms", "jitter_ms", "max_error",
+               "mismatches", "reconstructed", "sync_max_ms", "sync_status", "trial_status",
+               "first_violation_s", "issues"]
+    with (directory / "metrics.csv").open("w", newline="", encoding="utf-8-sig") as file:
+        csvout = csv.writer(file)
+        csvout.writerow(columns)
+        for case in data["cases"]:
+            for stream in case["streams"] or [{}]:
+                row = dict(number=case["number"], status=case["status"],
+                           sync_max_ms=case["sync"]["max_ms"], sync_status=case["sync"]["status"],
+                           trial_status=case["status"])
+                row.update(stream)
+                row["issues"] = case.get("error") or " | ".join(stream.get("issues", []))
+                def safe(value):
+                    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+                        return "'" + value
+                    return value
+                csvout.writerow([safe(row.get(k)) for k in columns])
+    index = {k: data[k] for k in ("created", "mode", "test", "status", "planned")}
+    _write(directory / "index.json", json.dumps({**index, "label": data.get("label", ""), "completed": len(data["cases"])}))
+
+
+def execute(cfg, directory: Path, cancel, update):
+    directory.mkdir(exist_ok=True, parents=True)
+    if any(directory.iterdir()):
+        raise ValueError("Choose an empty output directory.")
+    _write(directory / "config.json", json.dumps(cfg, indent=2, ensure_ascii=False))
+    cases = []
+    data = dict(created=datetime.now(timezone.utc).isoformat(timespec="seconds"), cases=cases,
+                label=cfg.get("label",""), **{k: cfg[k] for k in ("mode", "test", "limits", "duration", "repeats")})
+    jobs = plan(cfg)
+    for i, specs in enumerate(jobs, 1):
+        if cancel.is_set():
+            break
+        def progress(fraction, message):
+            update(i, len(jobs), fraction, message)
+        progress(0, "Opening LSL connections")
+        case = run_case(cfg, specs, cancel, progress)
+        if case is None:
+            cancel.set()
+            break
+        case.update(number=i, channels=specs[0]["channels"], rate=specs[0]["rate"],
+                    load=sum(s["channels"] * s["rate"] for s in specs),
+                    names=[s["name"] for s in specs],
+                    requested=[{k: s[k] for k in ("name", "channels", "rate")} for s in specs])
+        cases.append(case)
+        progress(1, "Connections closed")
+    data.update(summarize(cfg, cases, cancel.is_set()))
+    export(directory, data)
+    return data

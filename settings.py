@@ -1,0 +1,106 @@
+"""Schema shared by CLI, browser and worker. Nothing from a request selects a file."""
+import json
+import math
+from itertools import product
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+LIMITS = ("drift_ppm", "drift_ms", "latency_ms", "age_ms", "sync_ms")
+
+
+def read_config(path=BASE / "config.json"):
+    return validate(json.loads(Path(path).read_text(encoding="utf-8-sig")))
+
+
+def number(x, label, lo, hi, *, integer=False):
+    if (type(x) not in (int, float) or not lo <= x <= hi
+            or (integer and x != int(x))):
+        suffix = " (integer)" if integer else ""
+        raise ValueError(f"{label} must be between {lo} and {hi}{suffix}.")
+    return int(x) if integer else float(x)
+
+
+def string(x, label, size=80, *, optional=False):
+    if not isinstance(x, str) or not x.isprintable() or len(x) > size or (not optional and not x.strip()):
+        raise ValueError(f"{label} is invalid (maximum {size} characters).")
+    return x if optional else x.strip()
+
+
+def sender(s, real):
+    if not isinstance(s, dict):
+        raise ValueError("Check the sender parameters.")
+    channels = number(s.get("channels"), "Channels", 1, 2048, integer=True)
+    trigger = s.get("trigger") if real else None
+    return dict(name=string(s.get("name"), "Name", 256),
+                kind=string(s.get("kind") or "Sensor", "Type"),
+                channels=channels, rate=number(s.get("rate"), "Rate (Hz)", .1, 100000),
+                offset_s=0.0 if real else number(s.get("offset_s", 0), "Start (s)", 0, 600),
+                ppm=0.0 if real else number(s.get("ppm", 0), "Drift (ppm)", -50000, 50000),
+                source_id=string(s.get("source_id", "") if real else "", "ID", 512, optional=True),
+                trigger=None if trigger is None else number(trigger, "Pulse channel", 1, channels, integer=True))
+
+
+def _grid(values, label, hi, integer=False):
+    if not isinstance(values, list) or not 1 <= len(values) <= 64:
+        raise ValueError(f"{label} requires 1 to 64 values.")
+    return sorted(set(number(v, label, 1 if integer else .1, hi, integer=integer) for v in values))
+
+
+def validate(config):
+    if not isinstance(config, dict):
+        raise ValueError("The configuration must be a JSON object.")
+    mode, test = config.get("mode"), config.get("test")
+    if mode not in ("simulated", "real") or test not in ("sync", "stress"):
+        raise ValueError("Select an acquisition mode and test type.")
+    if mode == "real" and test == "stress":
+        raise ValueError("Stress tests only support simulated sources.")
+    cfg = dict(mode=mode, test=test,
+               label=string(config.get("label", ""), "Test name", 48, optional=True).strip(),
+               duration=number(config.get("duration"), "Duration (s)", 1, 3600),
+               repeats=number(config.get("repeats"), "Repeats", 1, 50, integer=True))
+    for key in ("senders", "real"):
+        entries = config.get(key, [])
+        if not isinstance(entries, list) or len(entries) > 32:
+            raise ValueError("Use up to 32 senders per mode.")
+        cfg[key] = [sender(s, key == "real") for s in entries]
+        names = [s["name"] for s in cfg[key]]
+        if len(set(names)) != len(names):
+            raise ValueError("Each sender in a mode needs a unique name.")
+    grid = config.get("sweep", {})
+    limits = config.get("limits", {})
+    if not isinstance(grid, dict) or not isinstance(limits, dict):
+        raise ValueError("Check the sweep and pass criteria.")
+    cfg.update(sweep=dict(channels=_grid(grid.get("channels", [32]), "Channels", 2048, True),
+                          rates=_grid(grid.get("rates", [1000]), "Rates (Hz)", 100000)),
+               limits={key: number(limits.get(key), f"Limit {key}", 0, 1e6) for key in LIMITS})
+    cases = plan(cfg)
+    if len(cases) > 256:
+        raise ValueError("Reduce the sweep or repeats to 256 trials or fewer.")
+    if sum(map(len, cases)) > 320:
+        raise ValueError("Reduce the number of senders or repeats to 320 stream results or fewer.")
+    for specs in cases:
+        if not specs:
+            raise ValueError("Add at least one sender.")
+        n = load = bandwidth = 0
+        for s in specs:
+            rate = s["rate"] * (1 + s["ppm"] / 1e6)
+            bandwidth += rate * (s["channels"] + 10)
+            count = math.ceil(cfg["duration"] * rate)
+            n += count
+            load += count * (10 + s["channels"]) * 8
+        if bandwidth > 10000000:
+            raise ValueError("Reduce the channels or rate to fit the LSL buffer budget.")
+        if n > 2500000 or load > 300000000:
+            raise ValueError("Trial volume is too high. Reduce the duration, channels or rate.")
+    return cfg
+
+
+def plan(cfg):
+    if cfg["test"] == "stress":
+        grid = cfg["sweep"]
+        cases = [[sender(dict(name="Load", kind="EEG", channels=c, rate=r), False)]
+                 for c, r in product(grid["channels"], grid["rates"])]
+        cases.sort(key=lambda specs: specs[0]["channels"] * specs[0]["rate"])
+    else:
+        cases = [cfg["real" if cfg["mode"] == "real" else "senders"]]
+    return [specs for specs in cases for _ in range(cfg["repeats"])]

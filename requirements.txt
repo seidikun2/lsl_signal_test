@@ -1,3 +1,2 @@
-numpy>=1.26
-matplotlib>=3.8
-pylsl>=1.17
+numpy==2.3.5
+pylsl==1.18.6

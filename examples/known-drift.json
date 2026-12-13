@@ -1,0 +1,161 @@
+{
+  "mode": "simulated",
+  "test": "sync",
+  "duration": 10.0,
+  "repeats": 1,
+  "senders": [
+    {
+      "name": "EEG",
+      "kind": "EEG",
+      "channels": 32,
+      "rate": 1000.0,
+      "offset_s": 0.0,
+      "ppm": 550.0,
+      "source_id": "",
+      "trigger": null
+    },
+    {
+      "name": "IMU",
+      "kind": "IMU",
+      "channels": 6,
+      "rate": 128.0,
+      "offset_s": 0.2,
+      "ppm": 0.0,
+      "source_id": "",
+      "trigger": null
+    },
+    {
+      "name": "EMG 01",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512.0,
+      "offset_s": 0.4,
+      "ppm": 0.0,
+      "source_id": "",
+      "trigger": null
+    },
+    {
+      "name": "EMG 02",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512.0,
+      "offset_s": 0.46,
+      "ppm": 0.0,
+      "source_id": "",
+      "trigger": null
+    },
+    {
+      "name": "EMG 03",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512.0,
+      "offset_s": 0.52,
+      "ppm": 0.0,
+      "source_id": "",
+      "trigger": null
+    },
+    {
+      "name": "EMG 04",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512.0,
+      "offset_s": 0.58,
+      "ppm": 0.0,
+      "source_id": "",
+      "trigger": null
+    },
+    {
+      "name": "EMG 05",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512.0,
+      "offset_s": 0.64,
+      "ppm": 0.0,
+      "source_id": "",
+      "trigger": null
+    },
+    {
+      "name": "EMG 06",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512.0,
+      "offset_s": 0.7,
+      "ppm": 0.0,
+      "source_id": "",
+      "trigger": null
+    },
+    {
+      "name": "EMG 07",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512.0,
+      "offset_s": 0.76,
+      "ppm": 0.0,
+      "source_id": "",
+      "trigger": null
+    },
+    {
+      "name": "EMG 08",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512.0,
+      "offset_s": 0.82,
+      "ppm": 0.0,
+      "source_id": "",
+      "trigger": null
+    },
+    {
+      "name": "EMG 09",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512.0,
+      "offset_s": 0.88,
+      "ppm": 0.0,
+      "source_id": "",
+      "trigger": null
+    },
+    {
+      "name": "EMG 10",
+      "kind": "EMG",
+      "channels": 1,
+      "rate": 512.0,
+      "offset_s": 0.94,
+      "ppm": 0.0,
+      "source_id": "",
+      "trigger": null
+    },
+    {
+      "name": "Sensor",
+      "kind": "Sensor",
+      "channels": 1,
+      "rate": 50.0,
+      "offset_s": 1.0,
+      "ppm": -150.0,
+      "source_id": "",
+      "trigger": null
+    }
+  ],
+  "real": [],
+  "sweep": {
+    "channels": [
+      8,
+      16,
+      32,
+      64
+    ],
+    "rates": [
+      250.0,
+      500.0,
+      1000.0,
+      2000.0
+    ]
+  },
+  "limits": {
+    "drift_ppm": 100.0,
+    "drift_ms": 2.0,
+    "latency_ms": 5.0,
+    "age_ms": 15.0,
+    "sync_ms": 5.0
+  },
+  "label": "Injected drift"
+}

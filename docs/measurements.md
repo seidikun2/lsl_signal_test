@@ -1,0 +1,70 @@
+# Measurement guide
+
+## What the baseline can establish
+
+LSL transports timestamped samples on independent streams. It does not discipline a sensor oscillator or force different sampling rates onto one shared grid. A pair of timestamps can agree even if the device driver introduced different delays before stamping the data.
+
+Keep four questions separate.
+
+| Question | Measurement | Evidence needed |
+| --- | --- | --- |
+| Is the source rate correct? | Fitted sampling rate, signed ppm, end and peak accumulated drift | Continuous acquisition timestamps in the source clock and a sample sequence |
+| Is delivery keeping up? | Read delay, sample age, longest delivery gap, received count | Time of each read and a reference in the same time domain |
+| Is the payload intact? | Missing indices, order, changed samples, maximum absolute error | Known values and sample indices |
+| Do different sources agree on time? | Simulated phase error or repeated shared pulse skew | Overlapping acquisition windows or an independent common event |
+
+**Baseline rule.** During measurement, do not smooth timestamps, introduce pacing pauses, flush backlogs or drop data to improve a result. In live mode the receiver discards the pre-test queue once after connection and clock setup. Capture begins after this step.
+
+### Rate and drift
+
+Fit source time against sample index with an intercept, using at least three ordered samples. The fitted frequency is the reciprocal of the fitted period. Jobs with fractional frequencies keep the native sample grid. With nominal rate F and elapsed acquisition time t, the reported quantities are
+
+- **Rate error in ppm** = 1,000,000 × (fitted rate / F − 1). Positive means faster sampling.
+- **Accumulated drift in ms** = 1,000 × (index / F − t). Positive means the source is ahead. Report the signed end value and the largest absolute excursion.
+- **Jitter in ms** = p95 of absolute deviations of consecutive timestamp intervals from the fitted period, excluding known missing-index intervals.
+
+The simulated index is carried with every sample. For live streams, the position in received order substitutes for a counter. A source gap above 1.5 nominal periods makes the live estimate inconclusive. Equal or reversed timestamps are failures. If the driver synthesizes nominal timestamps, the fitted rate can look ideal despite hardware drift. A calibrated reference or device counter is needed to investigate that case.
+
+### Connection, age and integrity
+
+LSL producers can start before consumers. An inlet opens a data connection, and simulated outlets wait for consumers before releasing the first sample. Simulation captures an exact sequence from zero. Live mode measures a finite window, with no claim about earlier samples. The receiver checks the exact name, optional source ID, advertised channel count and nominal rate. Duplicate matches are rejected. The app attempts discovery three times and disables automatic recovery during a trial to avoid silently joining discontinuous recordings. If a stream disappears, a loss error, silence or missing data may be observed depending on timing. Restart the source, rescan, and run a new trial.
+
+Local simulation uses one clock for scheduled sample acquisition, submission of each chunk and completion of each read. Each sender publishes about 4 ms of data per chunk, with at least one sample and explicit per-sample timestamps. The payload rate shown is channels × nominal Hz. The simulation also sends an index and submission timestamp per sample in double precision. Packet overhead and diagnostics are excluded from the displayed payload.
+
+- **Transport** covers submission through completion of the receiver read. It includes local scheduling, buffers and library work. It is not a wire-only measurement.
+- **Age** starts at scheduled acquisition in simulation or at the clock-corrected source timestamp for a live stream. It includes waiting to fill a chunk. A late producer can increase age without an increase in transport delay.
+- **Clock mapping** uses the LSL offset at setup and refreshes the estimate during live acquisition. The app adds that offset once. Source drift is fitted in the original timestamp domain. A negative live age below −0.5 ms makes timing uncertain.
+- **Integrity** is exact in simulation only when every expected index arrives once in order and all channel values agree with the deterministic reference. The report plots a window of channel one. Checks cover every channel. Live mode has no transmitted reference, so exact loss and reconstruction remain unavailable.
+- **Continuity** fails on an empty stream or a delivery gap above the largest of 250 ms, four nominal periods and the age budget. This check also includes the edges of the capture window.
+
+The p95 is computed over samples within each stream. A p95 pass permits individual excursions. Read the peaks when the application has a hard deadline. The first timed violation identifies an excursion of a criterion that failed the full trial. A rate fit over a whole trial has no single onset.
+
+### Synchronization
+
+In simulation, compare each source's nominal elapsed time with its own scheduled acquisition time. Interpolate these phase errors on up to 4,096 common times during the overlap. Report the largest simultaneous spread. Staggered starts remain intentional. Equal sample numbers on streams with different frequencies are unrelated.
+
+In live mode, record the same repeated positive digital pulses on all devices and enter the one-based channel numbers. Use distinct, sufficiently wide pulses with a known sequence, visible after all devices are running. At least two rising edges must be visible in each stream. Only use this option on a dedicated clean digital channel. The detector uses the midpoint of the channel's observed range. Pairing is by order. Different counts or skew of at least half the shortest pulse interval are inconclusive. Identical counts alone cannot rule out a missing and a spurious pulse.
+
+Each edge falls between a last low and first high sample. For each pulse, estimate skew from first high timestamps and compute lower and upper bounds from the brackets of distinct channels. Pass only if the upper bound stays inside the limit. Fail if a lower bound exceeds it. Otherwise report an inconclusive result. These bounds cover sampling resolution only. They exclude LSL clock-offset uncertainty, propagation differences, sensor filtering and trigger circuitry delay.
+
+At 50 Hz a sample is 20 ms wide. An apparent zero skew cannot establish a 5 ms requirement using those samples alone. There is no universal 5 ms crossover between LSL and hardware. Set a timing budget for the application, include uncertainty, and validate it with a common reference.
+
+### Stress testing and corrections
+
+1. Set the limits before measuring. Run a low-load baseline and a known drift injection. A +550 ppm source advances by about 5.5 ms over 10 s.
+2. Sweep channels and rates independently. Use multiple repeats, then test below, at and above a candidate boundary under representative background work. Include an extended run when memory allows. Compare the same profiles on an idle host and a loaded host.
+3. Check all repeats. A higher passing load can coexist with a lower failed load. Report the tested combinations and their conditions. Do not infer a guaranteed capacity or generalize a same-host test to a network.
+4. Repeat on two hosts over Ethernet and Wi-Fi, then use the target sensors. Compare age, gaps, reconstruction where available, and shared pulse timing. Document the network, sensor firmware, machine and workload outside any public report.
+5. For growing age, isolate queue growth, batch size, consumer work and CPU contention. A small chunk reduces waiting but can increase overhead. Ethernet may reduce network variability. It does not synchronize sensor oscillators.
+6. For stable rate error, check hardware clocks and driver timestamps. Map clocks once using explicit LSL correction or automatic clock synchronization. Evaluate LSL de-jittering on a separate copy of a regular stream, documenting its effect. For a common analysis grid, fit time mappings and use appropriate filtering before downsampling. Preserve the unmodified reference. If the measured uncertainty still exceeds the budget, validate a shared sample clock or wired trigger.
+
+### Resource envelope
+
+Use 1–32 numeric streams, 1–2,048 channels each, 0.1–100,000 Hz, 1–3,600 seconds per source, and 1–50 repeats. The sweep accepts up to 64 values per axis, 256 trials and 320 stream results per report. Configured start offsets are 0–600 s and drift injection is bounded at ±50,000 ppm. A trial is limited to 2.5 million samples summed over sources, a 300 MB capture estimate and a separate native-buffer budget. Native queues, analysis and display add memory beyond this estimate. Rejected configurations are untested. The program does not interpret resource guards as LSL throughput limits.
+
+### Technical references
+
+- [LSL time synchronization](https://labstreaminglayer.readthedocs.io/info/time_synchronization.html)
+- [LSL stream inlet API](https://labstreaminglayer.readthedocs.io/projects/liblsl/ref/inlet.html)
+- [LSL stream outlet API](https://labstreaminglayer.readthedocs.io/projects/liblsl/ref/outlet.html)
+- [LSL network configuration](https://labstreaminglayer.readthedocs.io/info/network-connectivity.html)
