@@ -29,7 +29,7 @@ def sample_count(spec, duration):
 def signal(spec, indices):
     """Deterministic physical-time waveforms, reproducible at arbitrary sample indices."""
     rate = frequency(spec)
-    t = np.asarray(indices, dtype=np.float64)[:, None] / rate
+    t = np.asarray(indices, dtype=np.float64)[:, None] / rate - spec.get("skew_ms", 0) / 1000
     c = np.arange(spec["channels"])[None, :]
     phase = c * 0.21
     kind = spec.get("kind", "").upper()
@@ -73,6 +73,9 @@ def send(outlet, spec, start, duration, cancel):
         # Do not publish a sample before its nominal acquisition instant.
         if cancel.wait(max(0.0, timestamps[-1] - local_clock())):
             break
+        # Timestamp noise is independent of the oscillator and release schedule.
+        if spec.get("jitter_periods"):
+            timestamps = timestamps + (1 - 2 * (indices % 2)) * spec["jitter_periods"] / rate
         times = timestamps.tolist()
         packet[:, -1] = local_clock()
         outlet.push_chunk(packet, timestamp=times)

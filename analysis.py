@@ -86,6 +86,14 @@ def _fit_period(x, t):
     return float((dx * (t - t.mean())).sum() / np.square(dx).sum())
 
 
+def _acquisition(s):
+    # Only the jitter experiment changes the transmitted timestamps. Its
+    # oscillator is independently known by design, even after LSL smoothing.
+    if s.get("jitter_periods"):
+        return s["start"] + np.asarray(s["index"]) / frequency(s)
+    return s["timestamps"]
+
+
 def _stream(s, simulated, limits, strict_timing=False):
     rate = float(s["rate"])
     stamps = np.asarray(s["timestamps"], dtype=float)
@@ -111,7 +119,8 @@ def _stream(s, simulated, limits, strict_timing=False):
 
     # Offset estimates are for the receiver clock only. Changes in clock correction
     # should never introduce apparent drift or jitter into the source time base.
-    local = stamps if simulated else stamps + s["correction"]
+    clock = _acquisition(s) if simulated else stamps
+    local = clock if simulated else stamps + s["correction"]
     resolution = _clock_resolution(s)
     steps = np.diff(stamps)
     r.update(repeats=int((steps == 0).sum()), regressions=int((steps < 0).sum()))
@@ -137,7 +146,7 @@ def _stream(s, simulated, limits, strict_timing=False):
     if not simulated and (not np.isfinite(local).all() or (np.diff(local) <= 0).any()):
         issue("Clock correction is unavailable or produces out-of-order timestamps.", status="unknown")
 
-    t = stamps - (s["start"] if simulated or not n else stamps[0])
+    t = clock - (s["start"] if simulated or not n else stamps[0])
     can_fit = ordered and n >= 3
     indices = None
     if simulated:
@@ -218,10 +227,18 @@ def _stream(s, simulated, limits, strict_timing=False):
              processed=None, unfinished=None, rejected=None, pending_at_end=None,
              queue_ms=None, queue_peak_ms=None, queue_growth_ms=None,
              processing_ms=None, result_ms=None, result_max_ms=None)
+    r.update(injected_loss=s.get("injected_loss", 0), timestamp_ms=None, timestamp_max_ms=None, timestamp_over=None,
+             native_ms=None, link_ms=s.get("link_ms", 0), skew_ms=s.get("skew_ms", 0),
+             buffer_peak=s.get("buffer_peak"), reconnect=bool(s.get("reconnect")),
+             smooth=bool(s.get("smooth")))
+    timestamp_error = native = None
+    if simulated and s.get("jitter_periods") and indices is not None:
+        timestamp_error = (stamps - clock) * 1000
+        grade_delay(np.abs(timestamp_error), "timestamp", "Timestamp error")
     latest = bool(s.get("window_samples"))
     r.update(pull_max_samples=s.get("pull_max_samples"), read_count=0, newest_age_ms=None,
              newest_max_ms=None, read_size=None, window_samples=s.get("window_samples", 0),
-             updates=None, update_period_ms=None, skipped=None, update_pending=None)
+             step_samples=s.get("step_samples"), updates=None, update_period_ms=None, skipped=None, update_pending=None)
     age = latency = waiting = result_age = service = None
     if n and np.isfinite(received).all() and np.isfinite(local).all():
         age = (received - local) * 1000
@@ -236,8 +253,11 @@ def _stream(s, simulated, limits, strict_timing=False):
             issue("Missing send timestamp.")
         elif n:
             r["push_count"] = 1 + int(np.count_nonzero(np.diff(pushed)))
-            if np.isfinite(stamps).all():
-                r["sender_wait_ms"] = float(np.percentile((pushed - stamps) * 1000, 95))
+            if np.isfinite(clock).all():
+                r["sender_wait_ms"] = float(np.percentile((pushed - clock) * 1000, 95))
+            if simulated and "pulled_at" in s:
+                native = 1000 * (s["pulled_at"] - pushed)
+                r["native_ms"] = float(np.percentile(native, 95))
             # The correction maps both the acquisition and send timestamps to the receiver.
             mapped = pushed if simulated else pushed + s["correction"]
             if np.isfinite(mapped).all() and np.isfinite(received).all():
@@ -287,6 +307,10 @@ def _stream(s, simulated, limits, strict_timing=False):
     view = t if ordered else np.arange(n) / rate
     series = _signal_window(s, view, indices, r["first_violation_s"] or 0)
     traces = dict(age=age, latency=latency, drift=drift)
+    if timestamp_error is not None:
+        traces["timestamp_error"] = timestamp_error
+    if native is not None:
+        traces["native"] = native
     if latest and "processing_end" in s:
         # Store window endpoints on their own time grid, without interpolating
         # through all the intervening unclassified samples.
@@ -318,8 +342,8 @@ def _sync(streams, results, simulated, limit):
         return result("unknown", "Synchronization requires continuous data from all sources.")
     origin = min(s["start"] for s in streams)
     if simulated:
-        begin = max(s["timestamps"][0] for s in streams)
-        end = min(s["timestamps"][-1] for s in streams)
+        begin = max(_acquisition(s)[0] for s in streams)
+        end = min(_acquisition(s)[-1] for s in streams)
         if begin >= end:
             return result("unknown", "Acquisition windows do not overlap.")
         # Evaluate simultaneous phase errors, never pair equal sample numbers
@@ -327,12 +351,12 @@ def _sync(streams, results, simulated, limit):
         times = np.linspace(begin, end, min(4096, max(r["count"] for r in results)))
         phases = []
         for s in streams:
-            stamps = s["timestamps"]
-            error = s["index"] / s["rate"] - (stamps - s["start"])
+            stamps = _acquisition(s)
+            error = s["index"] / s["rate"] - (stamps - s["start"]) - s.get("skew_ms", 0) / 1000
             error[np.abs(error) <= _clock_resolution(s)] = 0
             phases.append(np.interp(times, stamps, error))
         spread = lower = upper = np.ptp(phases, axis=0) * 1000
-        method = ("Peak spread of sampling phase errors during the overlap. "
+        method = ("Peak phase spread including any known simulated signal lag during the overlap. "
                   "Interpolation on the shared clock preserves staggered starts.")
     else:
         if not all(s.get("trigger") for s in streams):

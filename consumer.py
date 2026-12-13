@@ -10,10 +10,11 @@ from pylsl import local_clock
 class Consumer:
     """One shared worker. Queue all blocks or coalesce requests for the latest window."""
 
-    def __init__(self, readers, delay_ms, block_samples, capacity=4096, window_samples=0):
+    def __init__(self, readers, delay_ms, block_samples, capacity=4096, window_samples=0,
+                 window_ms=0, step_ms=0):
         self.delay = delay_ms / 1000
         self.block = block_samples
-        self.window = window_samples
+        self.latest = bool(window_samples or window_ms)
         self.lock = threading.Lock()
         self.jobs = Queue(maxsize=capacity)
         self.halt = threading.Event()
@@ -22,8 +23,11 @@ class Consumer:
         self.error = None
         for reader in readers:
             reader.accepted = 0
-            reader.window = self.window
-            reader.next_end = self.window
+            # A duration maps to a different number of rows for each native rate.
+            scale = reader.spec["rate"] / 1000 if window_ms else 0
+            reader.window = max(1, int(scale * window_ms + .5)) if window_ms else window_samples
+            reader.hop = max(1, int(scale * step_ms + .5)) if window_ms else block_samples
+            reader.next_end = reader.window
             reader.skipped = 0
             reader.queued = reader.busy = False
             reader.rejected = 0
@@ -32,7 +36,7 @@ class Consumer:
         self.thread.start()
 
     def submit(self, reader, final=False):
-        if self.window:
+        if self.latest:
             # One request per source, resolved to the newest endpoint at service time.
             with self.lock:
                 reader.accepted = reader.count
@@ -67,17 +71,17 @@ class Consumer:
                         return
                     continue
                 data = reader.data
-                if self.window:
+                if self.latest:
                     with self.lock:
                         reader.queued, reader.busy = False, True
                         last = reader.accepted
-                        reader.skipped += (last - reader.next_end) // self.block
-                        reader.next_end = last + self.block
-                    first = last - self.window
-                for begin in range(first, last, self.window or self.block):
-                    part = slice(first, last) if self.window else slice(begin, min(begin + self.block, last))
+                        reader.skipped += (last - reader.next_end) // reader.hop
+                        reader.next_end = last + reader.hop
+                    first = last - reader.window
+                for begin in range(first, last, reader.window or self.block):
+                    part = slice(first, last) if self.latest else slice(begin, min(begin + self.block, last))
                     # An online result is dated at the newest sample of its window.
-                    target = last - 1 if self.window else part
+                    target = last - 1 if self.latest else part
                     started = local_clock()
                     # A real data access plus a controllable wall-clock workload.
                     # Waiting releases the GIL, so this models a busy consumer,

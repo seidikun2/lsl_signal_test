@@ -10,9 +10,12 @@
 <main>
 <header>
 <div class="row"><strong class="logo"><svg width="30" height="30" viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#6248ec"/><path d="M7 21h5l3-10 5 19 4-23 4 19 2-5h3" stroke="white" fill="none" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg> LSL Bench</strong><span id="stamp"></span></div>
-<div class="row"><h1 id="title"></h1><div class="row"><button id="onepage" onclick="document.body.classList.add('brief');window.scrollTo(0,0)">One-page summary</button><button id="print" onclick="window.print()">Print trial</button></div></div>
+<div class="row"><h1 id="title"></h1><div class="row"><button id="onepage" onclick="document.body.classList.add('brief');window.scrollTo(0,0)">One-page summary</button><button id="print" onclick="window.print()">Print view</button></div></div>
 <div id="overview"></div>
 </header>
+<section id="atGlance" hidden></section>
+<details id="technical"><summary>Measurements, comparison and signal plots</summary>
+<section id="range" hidden></section>
 <details id="implementation"><summary>01 &nbsp; LSL implementation · basic Python example</summary>
 <p id="implementationtext"></p>
 <p>This independent example sends a single value and a send timestamp on the same host. It checks the connection and the timing convention. Run it with pylsl installed.</p>
@@ -45,9 +48,10 @@ finally:
 <section id="protocol"><h2>02 &nbsp; Tests performed</h2><div id="setup"></div></section>
 <section id="matrix" hidden></section>
 <div class="row pick"><h2 id="heading"></h2><select aria-label="Trial" id="round"></select></div>
+<section id="comparison" hidden></section>
 <div id="body"></div>
 <footer><details id="method"><summary>Measurement methods and pass criteria</summary><div id="methodtext"></div></details>
-<details id="solutions"><summary>04 &nbsp; Possible solutions · LSL functions and trade-offs</summary><div id="tips"></div></details></footer>
+<details id="solutions"><summary>04 &nbsp; Possible solutions · LSL functions and trade-offs</summary><div id="tips"></div></details></footer></details>
 </main>
 <script type="application/json" id="data">/*DATA*/</script>
 <script>/*LOGIC*/

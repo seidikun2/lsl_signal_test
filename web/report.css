@@ -46,3 +46,16 @@ details{margin-top:12px;padding:16px 21px}summary{cursor:pointer;font-weight:610
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5fa;padding:14px 18px;font:12px/1.5 monospace;border-radius:8px}
 @media(max-width:780px){.steps{grid-template-columns:1fr 1fr}.steps div{overflow-wrap:anywhere}}
 @media print{.steps{margin-top:5px;grid-template-columns:repeat(4,1fr)}.steps,.timeline small,.interpret{font-size:9px}.interpret{padding:5px;margin-top:6px;break-inside:avoid}.timeline p+h3{margin-top:8px}pre{font-size:9px;margin:6px 0;padding:5px}h3{break-after:avoid}.scroll{break-inside:avoid}}
+
+.recovered{background:#e8eaff;color:#3e3da5}
+#range .tags{margin:0}#range .pill{white-space:nowrap}#range .point{padding:4px 8px;color:#4e3ec4;font-weight:650;font-size:12px}
+#comparison{margin:0 0 15px;border-color:#dcdaf4}
+.direction{margin-top:8px;font-size:13px;font-weight:550}
+.comparegrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}
+.comparegrid>div{background:#f6f7fb;padding:12px 14px;border-radius:10px;font-size:13px}
+.comparegrid ul{padding:0 0 0 17px;margin:6px 0 0}
+.comparegrid p{margin-top:5px}
+.pairbuttons{display:flex;flex-wrap:wrap;gap:6px}
+.pairbuttons button:disabled{background:#5b49d8;color:white;opacity:1}
+@media(max-width:740px){.comparegrid{grid-template-columns:1fr}.pairbuttons button{font-size:12px}}
+@media print{.comparegrid{grid-template-columns:1fr 1fr;gap:5px;margin-top:5px}.comparegrid>div{padding:4px}.direction,.comparegrid>div,#range .point{font-size:9px}#comparison{break-inside:avoid}.pairbuttons{display:none}}

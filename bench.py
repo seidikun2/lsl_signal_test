@@ -9,9 +9,10 @@ from pathlib import Path
 
 from settings import BASE, plan
 import summary
+import reconstruction
 
 
-def _worker(pipe, stop, specs, duration, simulated, limits, processing, strict_timing):
+def _worker(pipe, stop, specs, duration, simulated, limits, processing, strict_timing, cpu_budget):
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         from reception import capture
@@ -25,6 +26,7 @@ def _worker(pipe, stop, specs, duration, simulated, limits, processing, strict_t
             raise InterruptedError()
         progress(1, "Checking signals")
         result = analyze(streams, simulated, limits, strict_timing=strict_timing)
+        reconstruction.checks(result, streams, cpu_budget)
         for row, spec in zip(result["streams"], specs):
             row.update(kind=spec["kind"], offset_s=spec["offset_s"], ppm=spec["ppm"],
                        trigger=spec["trigger"])
@@ -66,7 +68,7 @@ def run_case(cfg, specs, cancel, progress):
     stop = ctx.Event()
     child = ctx.Process(target=_worker, args=(
         write, stop, specs, cfg["duration"], cfg["mode"] == "simulated",
-        cfg["limits"], cfg["processing"], cfg["strict_timing"]))
+        cfg["limits"], cfg["processing"], cfg["strict_timing"], cfg["recovery"]["cpu_percent"]))
     child.start()
     write.close()
     deadline = time.monotonic() + 60 + cfg["duration"] + max(s["offset_s"] for s in specs)
@@ -178,19 +180,28 @@ def export(directory, data):
                "age_max_ms", "latency_max_ms", "max_silence_ms", "jitter_ms", "max_error",
                "push_samples", "push_count", "sender_wait_ms", "age_over", "latency_over",
                "read_count", "read_size", "pull_max_samples", "newest_age_ms", "newest_max_ms",
-               "window_samples", "updates", "update_period_ms", "skipped", "update_pending",
+               "window_samples", "step_samples", "window_ms", "step_ms", "updates", "update_period_ms", "skipped", "update_pending",
                "processed", "unfinished", "rejected", "pending_at_end", "queue_ms", "queue_peak_ms",
                "queue_growth_ms", "processing_ms", "result_ms", "result_max_ms", "result_over",
                "mismatches", "reconstructed", "sync_max_ms", "sync_status", "trial_status",
-               "first_violation_s", "issues"]
+               "first_violation_s", "issues", "phase", "qualification", "methods", "cpu_percent",
+               "cpu_over", "drain_ms", "buffer_peak", "injected_loss", "native_ms", "link_ms", "skew_ms", "timestamp_ms",
+               "timestamp_max_ms", "timestamp_over", "smooth", "reconnect", "pull_timeout_ms", "block_samples"]
     with (directory / "metrics.csv").open("w", newline="", encoding="utf-8-sig") as file:
         csvout = csv.writer(file)
         csvout.writerow(columns)
-        for case in data["cases"]:
+        levels = {n: p["level"] for p in data.get("operating_points", []) for n in p["rounds"]}
+        for case in data["cases"] + data.get("retests", []):
             for stream in case["streams"] or [{}]:
                 row = dict(number=case["number"], status=case["status"],
                            sync_max_ms=case["sync"]["max_ms"], sync_status=case["sync"]["status"],
                            trial_status=case["status"])
+                policy = case.get("processing", data.get("processing", {}))
+                row.update(phase=case.get("phase", "baseline"), qualification=levels.get(case["number"]),
+                           methods=" | ".join(case.get("methods", [])), cpu_percent=case.get("cpu_percent"),
+                           cpu_over=case.get("cpu_over"), drain_ms=case.get("drain_ms"),
+                           pull_timeout_ms=policy.get("pull_timeout_ms"), block_samples=policy.get("block_samples"),
+                           window_ms=policy.get("window_ms"), step_ms=policy.get("step_ms"))
                 row.update(stream)
                 row["issues"] = case.get("error") or " | ".join(stream.get("issues", []))
                 def safe(value):
@@ -199,6 +210,8 @@ def export(directory, data):
                     return value
                 csvout.writerow([safe(row.get(k)) for k in columns])
     index = {k: data[k] for k in ("created", "mode", "test", "status", "planned")}
+    index["status"] = data.get("decision", data["status"])
+    index["retests"] = len(data.get("retests", []))
     _write(directory / "index.json", json.dumps({**index, "label": data.get("label", ""), "completed": len(data["cases"])}))
 
 
@@ -207,27 +220,56 @@ def execute(cfg, directory: Path, cancel, update):
     if any(directory.iterdir()):
         raise ValueError("Choose an empty output directory.")
     _write(directory / "config.json", json.dumps(cfg, indent=2, ensure_ascii=False))
-    cases = []
-    data = dict(created=datetime.now(timezone.utc).isoformat(timespec="seconds"), cases=cases,
-                label=cfg.get("label",""), **{k: cfg[k] for k in ("mode", "test", "limits", "duration", "repeats",
-                "processing", "strict_timing", "push_samples")})
+    keys = ("mode", "test", "limits", "duration", "repeats", "processing",
+            "strict_timing", "push_samples", "recovery", "simulation")
+    data = dict(created=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                cases=[], retests=[], label=cfg.get("label", ""), **{k: cfg[k] for k in keys})
     jobs = plan(cfg)
-    for i, specs in enumerate(jobs, 1):
+    enabled = cfg["recovery"]["enabled"]
+    total = len(jobs) * (2 if enabled else 1)
+
+    def perform(i, policy=None, methods=None):
+        retry = policy is not None
+        number = i + 1
+        position = len(jobs) + len(data["retests"]) + 1 if retry else number
+        phase = "Reconstruction" if retry else "Baseline"
+        def progress(fraction, message):
+            update(position, total, fraction, f"{phase} · {message}")
+
+        specs = [dict(s, retry=retry) for s in jobs[i]]
+        progress(0, "Opening LSL connections")
+        trial = run_case(dict(cfg, processing=policy or cfg["processing"]), specs, cancel, progress)
+        if trial is None:
+            cancel.set()
+            return
+        trial.update(number=number, channels=specs[0]["channels"], rate=specs[0]["rate"],
+                     phase=phase.lower(), methods=methods or [], processing=policy or cfg["processing"],
+                     load=sum(s["channels"] * s["rate"] for s in specs),
+                     names=[s["name"] for s in specs],
+                     requested=[{k: s[k] for k in ("name", "channels", "rate")} for s in specs])
+        data["retests" if retry else "cases"].append(trial)
+        progress(1, "Connections closed")
+
+    for i in range(len(jobs)):
         if cancel.is_set():
             break
-        def progress(fraction, message):
-            update(i, len(jobs), fraction, message)
-        progress(0, "Opening LSL connections")
-        case = run_case(cfg, specs, cancel, progress)
-        if case is None:
-            cancel.set()
-            break
-        case.update(number=i, channels=specs[0]["channels"], rate=specs[0]["rate"],
-                    load=sum(s["channels"] * s["rate"] for s in specs),
-                    names=[s["name"] for s in specs],
-                    requested=[{k: s[k] for k in ("name", "channels", "rate")} for s in specs])
-        cases.append(case)
-        progress(1, "Connections closed")
-    data.update(summarize(cfg, cases, cancel.is_set()))
+        perform(i)
+    if enabled and not cancel.is_set():
+        # Complete every baseline before selecting entire failed settings.
+        step = cfg["repeats"]
+        for start in range(0, len(jobs), step):
+            group = data["cases"][start:start + step]
+            if not any(c["status"] == "fail" for c in group):
+                continue
+            policy, methods = reconstruction.retry_plan(cfg, jobs[start], group)
+            for i in range(start, start + step):
+                if cancel.is_set():
+                    break
+                perform(i, policy, methods)
+            if cancel.is_set():
+                break
+
+    data.update(summarize(cfg, data["cases"], cancel.is_set()))
+    reconstruction.qualify(data, cfg, jobs)
     export(directory, data)
     return data

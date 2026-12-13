@@ -2,11 +2,13 @@
   "label": "",
   "push_samples": 0,
   "processing": {
-    "delay_ms": 0,
+    "delay_ms": 1,
     "block_samples": 1,
     "window_samples": 0,
     "pull_timeout_ms": 0,
-    "pull_max_samples": 0
+    "pull_max_samples": 0,
+    "window_ms": 1000,
+    "step_ms": 50
   },
   "strict_timing": false,
   "mode": "simulated",
@@ -141,6 +143,17 @@
     "latency_ms": 5,
     "age_ms": 15,
     "result_ms": 25,
-    "sync_ms": 5
+    "sync_ms": 5,
+    "timestamp_ms": 0.2
+  },
+  "recovery": {
+    "enabled": true,
+    "batch_samples": 0,
+    "cpu_percent": 0
+  },
+  "simulation": {
+    "link_ms": 0,
+    "jitter_periods": 0,
+    "skew_ms": 0
   }
 }

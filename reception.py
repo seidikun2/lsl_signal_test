@@ -9,7 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
 import numpy as np
-from pylsl import StreamInlet, cf_double64, cf_string, local_clock, resolve_streams
+from pylsl import (StreamInlet, cf_double64, cf_string, local_clock, resolve_streams,
+                   proc_dejitter, proc_monotonize)
 from pylsl.util import LostError, TimeoutError as LSLTimeout
 
 import transmission
@@ -89,10 +90,20 @@ class _Reader:
         self.simulated = simulated
         self.timed = not simulated and _timed(info)
         self.push_samples = transmission.push_size(spec) if simulated else None
+        self.retry = bool(spec.get("retry"))
+        self.smooth = self.retry and simulated and bool(spec.get("jitter_periods"))
+        self.reconnect = self.retry and not simulated and bool(info.source_id())
         self.inlet = StreamInlet(
             info, max_buflen=max(1, math.ceil(2 / spec["rate"])),
-            recover=False, processing_flags=0, as_numpy=True,
+            recover=self.reconnect, processing_flags=(proc_dejitter | proc_monotonize) if self.smooth else 0,
+            as_numpy=True,
         )
+        self.peak_buffer = 0
+        self.link = spec.get("link_ms", 0) / 1000 if simulated else 0
+        self.pulled = 0
+        self.removed = 0
+        self.gap = spec.get("gap_ms", 0) / 1000 if simulated else 0
+        self.midpoint = duration / 2
         self.count = 0
         self.offset = 0.0
         self.expected = (transmission.sample_count(spec, duration) if simulated
@@ -104,6 +115,8 @@ class _Reader:
             "received": np.empty(capacity),
             "correction": np.empty(capacity),
         }
+        if self.link:
+            self.data["pulled_at"] = np.empty(capacity)
         if simulated:
             self.data["index"] = np.empty(capacity)  # Keep malformed values detectable.
         if simulated or self.timed:
@@ -136,21 +149,34 @@ class _Reader:
         try:
             if refresh:
                 self.offset = self.inlet.time_correction(timeout=0.01)
+            if self.retry:
+                available = self.inlet.samples_available()
+                self.peak_buffer = max(self.peak_buffer, available)
             samples, stamps = self.inlet.pull_chunk(timeout=self.timeout, max_samples=self.chunk)
             now = local_clock()
         except (LostError, LSLTimeout) as exc:
             raise RuntimeError(f"Lost connection to '{self.spec['name']}'.") from exc
         if not len(stamps):
             return False
-        end = self.count + len(stamps)
+        full = len(stamps) == self.chunk
+        if self.gap:
+            elapsed = samples[:, -2] / transmission.frequency(self.spec)
+            keep = (elapsed < self.midpoint) | (elapsed >= self.midpoint + self.gap)
+            self.removed += int((~keep).sum())
+            samples, stamps = samples[keep], np.asarray(stamps)[keep]
+        end = self.pulled + len(stamps)
         data = self.data
         if end > len(data["timestamps"]):
             raise RuntimeError(
                 f"'{self.spec['name']}' exceeded the capture buffer. Check the advertised rate."
             )
-        rows = slice(self.count, end)
+        rows = slice(self.pulled, end)
         data["timestamps"][rows] = stamps
-        data["received"][rows] = now
+        if self.link:
+            data["pulled_at"][rows] = now
+        else:
+            data["received"][rows] = now
+            self.count = end
         data["correction"][rows] = self.offset
         if self.simulated:
             data["index"][rows] = samples[:, -2]
@@ -158,13 +184,27 @@ class _Reader:
             data["pushed"][rows] = samples[:, -1]
             samples = samples[:, :-2] if self.simulated else samples[:, :-1]
         data["values"][rows] = samples
-        self.count = end
-        return len(stamps) == self.chunk
+        self.pulled = end
+        return full or (self.retry and self.inlet.samples_available() > 0)
+
+    def release(self):
+        # A nonblocking delay line after the native read. Every chunk may be
+        # in flight concurrently. Never sleep once per row or per push.
+        if self.link and self.count < self.pulled:
+            now = local_clock()
+            waiting = self.data["pulled_at"][self.count:self.pulled]
+            end = self.count + int(np.searchsorted(waiting, now - self.link, side="right"))
+            self.data["received"][self.count:end] = now
+            self.count = end
 
     def result(self, start, duration):
         arrays = {key: values[:self.count] for key, values in self.data.items()}
         return {**self.spec, **arrays, "pull_max_samples": self.chunk,
+                "injected_loss": self.removed,
+                "buffer_peak": self.peak_buffer if self.retry else None, "reconnect": self.reconnect,
+                "smooth": self.smooth,
                 "skipped": getattr(self, "skipped", 0), "window_samples": getattr(self, "window", 0),
+                "step_samples": getattr(self, "hop", None),
                 "update_pending": getattr(self, "queued", False) or getattr(self, "busy", False), "start": start, "duration": duration,
                 "push_samples": self.push_samples, "timed": self.timed,
                 "rejected": getattr(self, "rejected", 0)}
@@ -195,12 +235,14 @@ def _collect(readers, senders, start, end, stop, progress, consumer):
         backlog = False
         for reader in readers:
             _check(stop)
-            if reader.simulated and reader.count >= reader.expected:
+            if reader.simulated and reader.count + reader.removed >= reader.expected:
                 continue
             before = reader.count
-            backlog |= reader.pull(refresh)
+            if not reader.simulated or reader.pulled + reader.removed < reader.expected:
+                backlog |= reader.pull(refresh)
+            reader.release()
             if consumer and reader.count != before:
-                consumer.submit(reader, final=reader.simulated and reader.count >= reader.expected)
+                consumer.submit(reader, final=reader.simulated and reader.count + reader.removed >= reader.expected)
         if now >= report_at:
             count = sum(reader.count for reader in readers)
             progress(min(1.0, (now - start) / (end - start)), f"{count} samples received")
@@ -211,13 +253,13 @@ def _collect(readers, senders, start, end, stop, progress, consumer):
         if now >= end:
             if all(sender.done() for sender in senders):
                 # If a sample is missing, allow for late delivery without waiting forever.
-                if all(r.count >= r.expected for r in readers) or now > end + 1:
+                if all(r.count + r.removed >= r.expected for r in readers) or now > end + 1:
                     return
             if now > end + 3:
                 raise RuntimeError("Senders could not keep up with the requested load.")
         if not backlog and (not readers[0].timeout or
-                            all(r.simulated and r.count >= r.expected for r in readers)):
-            time.sleep(0.0005)
+                            all(r.simulated and r.pulled + r.removed >= r.expected for r in readers)):
+            time.sleep(0.0002 if readers[0].retry else 0.0005)
 
 
 def capture(specs, duration, simulated, stop, progress, processing=None):
@@ -260,9 +302,11 @@ def capture(specs, duration, simulated, stop, progress, processing=None):
         cancel = threading.Event()
         cleanup.callback(cancel.set)  # Stop producer threads before joining the pool.
         consumer = None
-        if policy.get("delay_ms") or policy.get("window_samples"):
+        if policy.get("delay_ms") or policy.get("window_samples") or policy.get("window_ms"):
             consumer = Consumer(readers, **policy)
             cleanup.callback(consumer.close)
+        cpu_start = time.process_time()
+        wall_start = time.monotonic()
         start = local_clock() + (0.05 if simulated else 0.0)
         starts = [start + (s.get("offset_s", 0) if simulated else 0) for s in specs]
         senders = [
@@ -270,10 +314,15 @@ def capture(specs, duration, simulated, stop, progress, processing=None):
             for outlet, spec, when in zip(outlets, specs, starts)
         ]
         _collect(readers, senders, start, max(starts) + duration, stop, progress, consumer)
+        wall = time.monotonic() - wall_start
+        cpu_percent = 100 * (time.process_time() - cpu_start) / max(wall, 1e-9)
+        draining = time.monotonic()
         if consumer:
             progress(1, "Finishing consumer queue")
             consumer.drain(readers, stop)
+        drain_ms = (time.monotonic() - draining) * 1000 if consumer else 0.
         result = [reader.result(when, duration) for reader, when in zip(readers, starts)]
+        result[0].update(cpu_percent=cpu_percent, drain_ms=drain_ms)
         for stream, sender in zip(result, senders):
             stream["sent"] = sender.result()
         return result

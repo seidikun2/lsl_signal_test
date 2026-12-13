@@ -4,7 +4,9 @@ Use the following prompt with approved summary files or redacted metrics. Remove
 
 > Review the attached LSL Bench results as a measurement engineer, a network engineer and an independent QA reviewer. Write a one-page English decision sheet for a technical deployment lead. Use only observed results. State which operating conditions and acceptance limits were supplied. Mark missing evidence as unavailable or inconclusive. Do not infer internal system architecture.
 >
-> Start with the number of completed, passing, failing and unresolved trials. Separate intentional drift injections from unplanned failures. Group equivalent repetitions by test condition, channel count and sampling rate. Use one compact table with sender, channels, Hz, measured ppm, peak absolute drift, sample-age p95, transport p95, synchronization bounds, integrity, passing repeats and decision. Mark the exact values outside their limits. Give the first timed excursion where available and mention isolated peaks hidden by p95.
+> Lead with a visual map by channel count and sampling rate. Use an icon and a short label for Direct, Recovered, Outside or Review. Keep each workload separate. Show one action for each failure. Use paired bars with the limit marked to show the size of the problem. Keep the numbers in an optional lookup table. Distinguish injected faults from unplanned failures. A recovery claim requires a measured new capture in which every repeat passes under the same budgets. State which changes were in LSL and which changed the application workload.
+>
+> Put the following diagnostic checks in the optional technical appendix.
 >
 > Distinguish source drift, late delivery, synchronization, timestamp anomalies and payload loss. Check the reference clock, acquisition duration, repeated and missing samples, and whether pulse resolution supports the requested tolerance. Never claim physical alignment based on corrected timestamps alone. Never infer one-way wire delay from a live source without a submission timestamp.
 >

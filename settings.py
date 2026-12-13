@@ -85,10 +85,33 @@ def validate(config):
         pull_timeout_ms=number(processing.get("pull_timeout_ms", 0), "Pull timeout (ms)", 0, 250),
         pull_max_samples=number(processing.get("pull_max_samples", 0), "Maximum pull size",
                                 0, 4096, integer=True))
+    window_ms = number(processing.get("window_ms", 0), "Window (ms)", 0, 60000)
+    if window_ms:
+        if cfg["processing"]["window_samples"]:
+            raise ValueError("Choose window duration or window samples, not both.")
+        cfg["processing"].update(window_ms=window_ms, step_ms=number(
+            processing.get("step_ms", 50), "Update interval (ms)", .01, window_ms))
     cfg["strict_timing"] = config.get("strict_timing", False)
     cfg["push_samples"] = number(config.get("push_samples", 0), "Samples per push", 0, 4096, integer=True)
     cfg["sweep"]["ppm"] = number(grid.get("ppm", 0), "Sweep drift (ppm)", -50000, 50000)
     cfg["limits"]["result_ms"] = number(limits.get("result_ms", 25), "Result age limit (ms)", 0, 1e6)
+    recovery = config.get("recovery", {})
+    faults = config.get("simulation", {})
+    if not isinstance(recovery, dict) or type(recovery.get("enabled", False)) is not bool:
+        raise ValueError("Check reconstruction settings.")
+    if not isinstance(faults, dict):
+        raise ValueError("Check simulation settings.")
+    cfg["recovery"] = dict(enabled=recovery.get("enabled", False),
+                           batch_samples=number(recovery.get("batch_samples", 0), "Retry block", 0, 4096, integer=True),
+                           cpu_percent=number(recovery.get("cpu_percent", 0), "CPU budget", 0, 10000))
+    cfg["limits"]["timestamp_ms"] = number(limits.get("timestamp_ms", .2), "Timestamp error (ms)", 0, 1e6)
+    cfg["simulation"] = dict(
+        gap_ms=number(faults.get("gap_ms", 0), "Dropped interval (ms)", 0, 500),
+        link_ms=number(faults.get("link_ms", 0), "Simulated link delay (ms)", 0, 250),
+        jitter_periods=number(faults.get("jitter_periods", 0), "Timestamp jitter (periods)", 0, .45),
+        skew_ms=number(faults.get("skew_ms", 0), "Simulated signal lag (ms)", 0, 1000))
+    if mode == "simulated" and cfg["simulation"]["skew_ms"] and (test != "sync" or len(cfg["senders"]) < 2):
+        raise ValueError("Signal lag requires two or more simulated streams in Synchronization.")
     cases = plan(cfg)
     if len(cases) > 256:
         raise ValueError("Reduce the sweep or repeats to 256 trials or fewer.")
@@ -119,5 +142,10 @@ def plan(cfg):
         cases.sort(key=lambda specs: specs[0]["channels"] * specs[0]["rate"])
     else:
         cases = [cfg["real" if cfg["mode"] == "real" else "senders"]]
-    return [[dict(spec, push_samples=cfg.get("push_samples", 0)) for spec in specs]
-            for specs in cases for _ in range(cfg["repeats"])]
+    simulation = cfg.get("simulation", {}) if cfg["mode"] == "simulated" else {}
+    return [[dict(spec, push_samples=cfg.get("push_samples", 0),
+                  gap_ms=simulation.get("gap_ms", 0),
+                  link_ms=simulation.get("link_ms", 0),
+                  jitter_periods=simulation.get("jitter_periods", 0),
+                  skew_ms=simulation.get("skew_ms", 0) if i == 1 else 0)
+             for i, spec in enumerate(specs)] for specs in cases for _ in range(cfg["repeats"])]

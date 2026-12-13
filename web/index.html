@@ -14,7 +14,7 @@
 <main class="wrap">
 <section id="workspace">
   <div class="title">
-    <div><h1>Test bench</h1><p>Configure senders and measure LSL timing and signal integrity.</p></div>
+    <div><h1>Test bench</h1><p>Choose a setup and check whether it keeps up.</p></div>
     <div class="actions"><button id="manage"><i data-icon="folder"></i>Settings<i data-icon="down"></i></button>
       <div id="menu" hidden><button id="save"><i data-icon="download"></i>Save configuration</button><button id="load"><i data-icon="upload"></i>Import JSON</button></div><input hidden id="upload" type="file" accept=".json">
       <button class="primary" id="start"><i data-icon="play"></i>Start test</button>
@@ -43,21 +43,60 @@
       </div>
     </aside>
     <div class="panels">
+      <section id="learn" class="card">
+        <div class="cardhead"><h2><i data-icon="layers"></i>Guided simulation</h2></div>
+        <div class="gridform">
+          <div class="picklesson"><select id="lesson" aria-label="Choose a simulation"></select><button id="applyLesson" class="primary">Load example</button></div>
+          <p id="question"></p>
+        </div>
+      </section>
       <section class="card" id="preview"></section>
       <section class="card" id="senders"></section>
       <section class="card" id="processing">
-        <div class="cardhead"><h2><i data-icon="time"></i>Delivery &amp; processing</h2><span id="loopStatus" class="count"></span></div>
+        <div class="cardhead"><h2><i data-icon="wave"></i>Processing</h2><span id="loopStatus" class="count"></span></div>
         <div class="gridform">
+          <select id="workMode" aria-label="Processing mode">
+            <option value="window">Process the latest window</option>
+            <option value="chunk">Process every chunk in order</option>
+            <option value="read">Receive only</option>
+          </select>
+          <div id="windowDiagram" aria-label="Each update moves the window forward by one chunk">
+            <div class="chunks">
+              <svg viewBox="0 0 640 48" preserveAspectRatio="none" aria-hidden="true">
+                <path id="windowWave" fill="none" stroke="#5844be" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
+              </svg>
+            </div><span>Current window</span><strong>New chunk →</strong>
+          </div>
+          <div class="pair" id="workFields">
+            <label id="historyField"><span id="workSize">Window (seconds)</span><input id="windowSize" type="number" step="any" min=".001"></label>
+            <label><span id="workStep">New chunk every (ms)</span><input id="block" type="number" min=".01" step="any"></label>
+            <label><span id="workCost">Time per update (ms)</span><input id="delay" type="number" step="any" min="0" max="1000"></label>
+          </div>
+          <p id="loadHint"></p>
+          <label class="strict"><input id="retry" type="checkbox">Automatically retry failed settings</label>
+          <p id="retryHint" hidden></p>
+          <details id="advanced"><summary>Advanced settings <i data-icon="down"></i></summary>
           <div class="pair">
             <label id="pushField">Samples per push<input id="push" type="number" min="0" max="4096"></label>
             <label>Pull timeout (ms)<input id="timeout" type="number" step="any" min="0" max="250"></label>
             <label>Max rows per pull (0 = auto)<input id="pullSize" type="number" min="0" max="4096"></label>
-            <label>Latest window (0 = FIFO)<input id="windowSize" type="number" min="0" max="100000"></label>
-            <label>Delay per job (ms)<input id="delay" type="number" step="any" min="0" max="1000"></label>
-            <label>Block or step (samples)<input id="block" type="number" min="1" max="4096"></label>
             <label id="sweepField">Sweep drift (ppm)<input id="sweepPpm" type="number" step="any" min="-50000" max="50000"></label>
           </div>
-          <p id="loadHint"></p>
+          <div class="pair">
+            <label id="batchField">Retry FIFO block (0 = unchanged)<input type="number" min="0" max="4096" id="batch"></label>
+            <label>CPU budget (% of one core, 0 = off)<input type="number" min="0" max="10000" id="cpu" step="any"></label>
+          </div>
+          <p id="batchHint">Only increase the FIFO block if the delay is a fixed cost per job. This is an application change. Window size and step stay fixed.</p>
+          <details id="faults"><summary>Simulation controls <i data-icon="down"></i></summary>
+            <div class="pair">
+              <label>Added link delay (ms)<input id="link" type="number" step="any" min="0" max="250"></label>
+              <label>Missing interval (ms)<input id="drop" type="number" min="0" max="500" step="any"></label>
+              <label>Stamp jitter (periods)<input id="jitter" type="number" min="0" max="0.45" step="any"></label>
+              <label id="skewField">Signal 2 lag (ms)<input id="skew" type="number" step="any" min="0" max="1000"></label>
+            </div>
+            <p>Zero removes a fault. Link delay holds rows after the local LSL read. The missing interval starts halfway through the run. Jitter changes timestamps only. Signal lag shifts the waveform independently of the start time.</p>
+          </details>
+          </details>
         </div>
       </section>
       <p class="footnote"><i data-icon="info"></i><span id="note"></span></p>

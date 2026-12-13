@@ -48,6 +48,8 @@ def smoke_test(app, env):
         dict(name="A", rate=256, channels=4),
         dict(name="B", rate=50, channels=1, offset_s=0.1),
     ])
+    config["processing"] = dict(window_ms=250, step_ms=50, delay_ms=1)
+    config["limits"]["result_ms"] = 1000
     # Verify the package without benchmarking the CI runner.
     config["limits"].update(age_ms=1000, latency_ms=1000)
     settings = app.parent / "smoke.json"
@@ -87,7 +89,7 @@ def build(dest, smoke):
             smoke_test(app, env)
         with ZipFile(archive, "w", compression=ZIP_DEFLATED) as z:
             z.write(app, app.name)
-            for name in ("README.txt", "network.md"):
+            for name in ("README.txt", "network.md", "reconstruction.md"):
                 z.write(ROOT / "docs" / name, name)
             for profile in sorted((ROOT / "examples" / "processing").glob("*.json")):
                 z.write(profile, f"profiles/{profile.name}")

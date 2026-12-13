@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import summary
+from lessons import LESSONS, lesson
 from bench import execute
 from settings import BASE, read_config, validate
 
@@ -83,7 +84,7 @@ class Controller:
         try:
             result = execute(cfg, self.directory / key, self.cancel, progress)
             with self.lock:
-                self.state.update(phase="done", status=result["status"], progress=1)
+                self.state.update(phase="done", status=result.get("decision", result["status"]), progress=1)
         except Exception as exc:
             with self.lock:
                 self.state.update(phase="error", message=str(exc))
@@ -127,6 +128,9 @@ class Handler(BaseHTTPRequestHandler):
         asset = path[1:] if path != "/" else "index.html"
         if asset in ASSETS:
             return self.reply((BASE / "web" / asset).read_bytes(), ASSETS[asset])
+        if path == "/api/lessons":
+            return self.reply({key: dict(title=title, description=description, config=lesson(key))
+                               for key, (title, description) in LESSONS.items()})
         if path == "/api/config":
             return self.reply(ctrl.cfg)
         if path == "/api/state":
@@ -212,7 +216,9 @@ def main():
     modes.add_argument("--timed-broadcast", action="store_true",
                        help="Publish a LAN probe with send timestamps for Live LSL")
     modes.add_argument("--broadcast", action="store_true", help="Broadcast simulated signals to another computer on the LAN")
-    parser.add_argument("--config", type=Path, default=BASE / "config.json")
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--lesson", choices=LESSONS, help="Load one guided simulation")
+    profiles.add_argument("--config", type=Path, default=BASE / "config.json")
     parser.add_argument("--port", type=int, default=0, help="Local HTTP port (0 selects an available port)")
     parser.add_argument("--no-browser", action="store_true", help="Do not open a browser automatically")
     parser.add_argument("--out", type=Path, help="Results directory (must be empty with --run)")
@@ -231,7 +237,7 @@ def main():
                 file.write(content)
             print(target / "summary.html")
             return 0
-        cfg = read_config(args.config)
+        cfg = lesson(args.lesson) if args.lesson else read_config(args.config)
         if args.broadcast or args.timed_broadcast:
             from lan import broadcast
             broadcast(cfg, timed=args.timed_broadcast)
@@ -249,8 +255,9 @@ def main():
                 last = time.monotonic()
 
         data = execute(cfg, target, threading.Event(), update)
-        print(f"{data['status']} | {target / 'report.html'}")
-        return {"pass": 0, "fail": 1, "unknown": 3, "cancelled": 130}[data["status"]]
+        decision = data.get("decision", data["status"])
+        print(f"{decision} | baseline {data['status']} | {len(data['retests'])} retests | {target / 'report.html'}")
+        return {"pass": 0, "recovered": 0, "fail": 1, "unknown": 3, "cancelled": 130}[decision]
     except KeyboardInterrupt:
         return 130
     except (ValueError, RuntimeError, OSError, OverflowError) as exc:

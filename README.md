@@ -2,7 +2,9 @@
 
 Run a repeatable Lab Streaming Layer (LSL) test on a local computer, test the LAN with a second computer, or inspect several live device streams at once. The browser interface runs locally. No account or cloud upload is required.
 
-[64-channel timing results](examples/processing/summary.pdf) · [Test profiles and interpretation](examples/processing/README.md) · [Multistream report](examples/test-summary.pdf) · [Two-computer test](docs/network.md) · [Building executables](docs/distribution.md) · [Measurement guide](docs/measurements.md) · [Review prompt](docs/review-prompt.md)
+**[One-page results (PDF)](examples/reconstruction/summary.pdf) · [Offline reports (ZIP)](examples/reconstruction/reports.zip) · [Guided simulations](docs/reconstruction.md)**
+
+[Earlier 64-channel timing results](examples/processing/summary.pdf) · [Test profiles and interpretation](examples/processing/README.md) · [Multistream report](examples/test-summary.pdf) · [Two-computer test](docs/network.md) · [Building executables](docs/distribution.md) · [Measurement guide](docs/measurements.md) · [Review prompt](docs/review-prompt.md)
 
 ## Start here
 
@@ -32,19 +34,26 @@ The launcher installs packages into `.venv-bench`. For the VS Code Run button, u
 
 ### First measurement
 
-1. Select **Simulated → Synchronization** and click **Start test** for a ten-second baseline per sender. The staggered starts add one second to the collection window.
-2. Open **View report**. Select a stream or trial and use **+**, **−** and the slider to inspect the plots. Use the expandable sections for methods and correction options.
-3. In **Reports**, select one or several runs. **One-page summary** shows pass counts, test settings, limits, and flagged measurements. Choose **Print / Save PDF** with A4 paper. **Summary HTML** saves an offline copy. Very large selections shrink to fit, so split them by setup for easier reading.
-4. Save the settings from **Settings → Save configuration**. Use **Import JSON** to repeat the setup. Add a test name to distinguish sites, hardware or network conditions.
+1. Under **Guided simulation**, select **Process a sliding window** and click **Load example → Start test**. At 500 Hz the latest second contains 500 rows per channel. A chunk of 25 new rows makes the next update eligible. The example simulates 10 ms of processing per update.
+2. Open **View report**. Read the finding and suggested action first. **Direct** passed immediately. **Recovered** passed all repeats after a change. **Outside** missed a requirement. **Review** needs more evidence.
+3. To look up values and inspect the signal, expand **Measurements, comparison and signal plots**. Use **+**, **−** and the slider for a closer look.
+4. In **Reports**, select one or several runs. **One-page summary** shows a visual map, with the numbers under **Measurements and limits**. Choose **Print / Save PDF** with A4 paper. **Summary HTML** saves an offline copy. Very large selections shrink to fit, so split them by setup for easier reading.
+5. Save the settings from **Settings → Save configuration**. Use **Import JSON** to repeat the setup. Add a test name to distinguish sites, hardware or network conditions.
 
-### Reproduce a 64-channel delay
+For a guided comparison choose **Can the consumer keep up?**. For the full 13-stream setup launch without an example and use **Simulated → Synchronization**. New profiles automatically retry failed settings after the entire baseline. Imported profiles without a `recovery` section run the baseline only. See [what recovery changes](docs/reconstruction.md).
+
+<details>
+<summary>Reproduce earlier 64-channel delay tests</summary>
+
 
 1. Open **Settings → Import JSON**. Choose `examples/processing/auto.json` from the repository, or `profiles/auto.json` from a packaged build. Run the test. Automatic batching sends about 250 chunks/s at both 500 Hz and 20,000 Hz.
 2. Repeat with `recorder.json` to measure blocking reads at 500 Hz. Compare **Read age** for all samples with **Newest** for the last sample of each read. A low newest age can hide older samples in the batch.
 3. Compare `slow.json` and `batched.json`. Both spend 3 ms per job. At 500 Hz, one sample arrives every 2 ms. Processing one sample per job creates backlog. Five per job leaves more time between jobs.
 4. Compare `online.json`, `polling.json` and `overrun.json` for a sliding-window application. Use `drift.json` to verify a known +500 ppm source. Choose **Fail on any delay over budget** under **Pass criteria** for hard deadlines.
 
-Use **Delivery & processing** to vary one factor at a time. Zero delay and zero window select read-only capture. A positive delay with zero window runs a FIFO consumer. A positive window always processes the latest complete window and makes the block size the minimum update step. Window and step are in samples per source. See [measurements](docs/measurements.md) for formulas and [all profiles](examples/processing/README.md) for measured examples.
+Under **Processing**, choose **Receive only**, **Process every chunk in order** or **Process the latest window**. Older profiles use sample counts for window and step. New time-based windows convert durations to whole rows separately for each sender. See [measurements](docs/measurements.md) for formulas and [earlier profiles](examples/processing/README.md) for measured examples.
+
+</details>
 
 ### Choose a test
 
@@ -71,6 +80,8 @@ Use the launcher or packaged executable in place of `python main.py` where conve
 
 ```sh
 python main.py
+python main.py --lesson window
+python main.py --lesson capacity --run --out results/capacity
 python main.py --list-streams
 python main.py --run --config config.json --out results/baseline
 python main.py --run --config examples/known-drift.json --out results/drift
@@ -78,7 +89,7 @@ python main.py --summary results/baseline results/drift --out results/combined
 python main.py --no-browser --port 3030
 ```
 
-The drift profile deliberately exceeds acceptance limits. CLI exit codes from Python and the executable are 0 for pass, 1 for fail, 2 for invalid usage, 3 for inconclusive and 130 for interruption. Use an empty target with `--run`. The app indexes automatically named result folders. Custom CLI paths can be opened directly or combined with `--summary`.
+The drift and capacity examples intentionally stress the configured limits. CLI exit codes from Python and the executable are 0 for direct pass or recovery, 1 for fail, 2 for invalid usage, 3 for inconclusive and 130 for interruption. Use an empty target with `--run`. The app indexes automatically named result folders. Custom CLI paths can be opened directly or combined with `--summary`.
 
 ### Results and confidentiality
 
@@ -89,7 +100,7 @@ The application saves a separate folder per test under `results/` by default.
 | `summary.html` | Printable decision sheet with measurements by source or load. No signal samples. |
 | `report.html` | Offline dashboard with a one-page view, signal excerpts, delay and drift plots, and per-trial diagnostics. |
 | `metrics.csv` | Stream measurements with trial and synchronization decisions. |
-| `metrics.json` | Measurements, decision evidence and bounded plot data. |
+| `metrics.json` | Original `cases` and `status`, separate `retests`, overall `decision`, `operating_points` and bounded plot data. |
 | `config.json` | Reusable profile, including configured source IDs. |
 | `index.json`, `overview.json` | Local history and aggregate report inputs. |
 
