@@ -112,6 +112,16 @@ def validate(config):
         skew_ms=number(faults.get("skew_ms", 0), "Simulated signal lag (ms)", 0, 1000))
     if mode == "simulated" and cfg["simulation"]["skew_ms"] and (test != "sync" or len(cfg["senders"]) < 2):
         raise ValueError("Signal lag requires two or more simulated streams in Synchronization.")
+    if "processing_ms" in grid:
+        times = grid["processing_ms"]
+        if not isinstance(times, list) or not 1 <= len(times) <= 64:
+            raise ValueError("Enter 1 to 64 processing times in milliseconds.")
+        times = sorted({number(t, "Processing time (ms)", 0, 1000) for t in times})
+        cfg["processing"]["delay_ms"] = times[0]
+        if len(times) > 1:
+            if not (window_ms or cfg["processing"]["window_samples"] or times[0] > 0):
+                raise ValueError("Use positive times for ordered chunks, or select a sliding window.")
+            cfg["sweep"]["processing_ms"] = times
     cases = plan(cfg)
     if len(cases) > 256:
         raise ValueError("Reduce the sweep or repeats to 256 trials or fewer.")
@@ -135,17 +145,21 @@ def validate(config):
 
 
 def plan(cfg):
+    times = cfg.get("sweep", {}).get("processing_ms", [cfg.get("processing", {}).get("delay_ms", 0)])
     if cfg["test"] == "stress":
         grid = cfg["sweep"]
+        if len(grid["channels"]) * len(grid["rates"]) * len(times) * cfg["repeats"] > 256:
+            raise ValueError("Choose fewer settings or repeats. The limit is 256 trials.")
         cases = [[sender(dict(name="Load", kind="EEG", channels=c, rate=r, ppm=grid.get("ppm", 0)), False)]
                  for c, r in product(grid["channels"], grid["rates"])]
         cases.sort(key=lambda specs: specs[0]["channels"] * specs[0]["rate"])
     else:
         cases = [cfg["real" if cfg["mode"] == "real" else "senders"]]
     simulation = cfg.get("simulation", {}) if cfg["mode"] == "simulated" else {}
-    return [[dict(spec, push_samples=cfg.get("push_samples", 0),
+    return [[dict(spec, work_ms=delay, push_samples=cfg.get("push_samples", 0),
                   gap_ms=simulation.get("gap_ms", 0),
                   link_ms=simulation.get("link_ms", 0),
                   jitter_periods=simulation.get("jitter_periods", 0),
                   skew_ms=simulation.get("skew_ms", 0) if i == 1 else 0)
-             for i, spec in enumerate(specs)] for specs in cases for _ in range(cfg["repeats"])]
+             for i, spec in enumerate(specs)]
+            for delay in times for specs in cases for _ in range(cfg["repeats"])]

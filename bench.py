@@ -133,19 +133,21 @@ def run_case(cfg, specs, cancel, progress):
 
 def summarize(cfg, cases, cancelled):
     """Do not infer a maximum between tested settings or approve partial repeats."""
-    total = len(plan(cfg))
+    jobs = plan(cfg)
+    total = len(jobs)
     status = ("cancelled" if cancelled else "fail" if any(c["status"] == "fail" for c in cases)
               else "unknown" if len(cases) != total or any(c["status"] != "pass" for c in cases)
               else "pass")
     grid = []
     if cfg["test"] == "stress":
-        for specs in plan(cfg)[::cfg["repeats"]]:
+        for i in range(0, total, cfg["repeats"]):
+            specs = jobs[i]
             c, r = specs[0]["channels"], specs[0]["rate"]
-            rows = [v for v in cases if (v["channels"], v["rate"]) == (c, r)]
+            rows = cases[i:i + cfg["repeats"]]
             state = ("fail" if any(v["status"] == "fail" for v in rows)
                      else "pass" if len(rows) == cfg["repeats"] and all(v["status"] == "pass" for v in rows)
                      else "unknown")
-            grid.append(dict(channels=c, rate=r, load=c * r, status=state,
+            grid.append(dict(channels=c, rate=r, work_ms=specs[0]["work_ms"], load=c * r, status=state,
                              rounds=[v["number"] for v in rows]))
     return dict(status=status, planned=total, grid=grid,
                 max_pass=max((p["load"] for p in grid if p["status"] == "pass"), default=None),
@@ -167,6 +169,7 @@ def export(directory, data):
     # The distributable report is self-contained. No paths, source IDs or executable backend.
     web = BASE / "web"
     html = (web / "report.html").read_text(encoding="utf-8")
+    html = html.replace("<!--TIMING-->", (web / "timing.html").read_text(encoding="utf-8"))
     html = html.replace("/*THEME*/", (web / "report.css").read_text(encoding="utf-8"))
     html = html.replace("/*LOGIC*/", (web / "report.js").read_text(encoding="utf-8"))
     html = html.replace("/*SHEETCSS*/", (web / "summary.css").read_text(encoding="utf-8"))
@@ -186,7 +189,7 @@ def export(directory, data):
                "mismatches", "reconstructed", "sync_max_ms", "sync_status", "trial_status",
                "first_violation_s", "issues", "phase", "qualification", "methods", "cpu_percent",
                "cpu_over", "drain_ms", "buffer_peak", "injected_loss", "native_ms", "link_ms", "skew_ms", "timestamp_ms",
-               "timestamp_max_ms", "timestamp_over", "smooth", "reconnect", "pull_timeout_ms", "block_samples"]
+               "timestamp_max_ms", "timestamp_over", "smooth", "reconnect", "pull_timeout_ms", "block_samples", "work_ms"]
     with (directory / "metrics.csv").open("w", newline="", encoding="utf-8-sig") as file:
         csvout = csv.writer(file)
         csvout.writerow(columns)
@@ -197,7 +200,7 @@ def export(directory, data):
                            sync_max_ms=case["sync"]["max_ms"], sync_status=case["sync"]["status"],
                            trial_status=case["status"])
                 policy = case.get("processing", data.get("processing", {}))
-                row.update(phase=case.get("phase", "baseline"), qualification=levels.get(case["number"]),
+                row.update(work_ms=policy.get("delay_ms"), phase=case.get("phase", "baseline"), qualification=levels.get(case["number"]),
                            methods=" | ".join(case.get("methods", [])), cpu_percent=case.get("cpu_percent"),
                            cpu_over=case.get("cpu_over"), drain_ms=case.get("drain_ms"),
                            pull_timeout_ms=policy.get("pull_timeout_ms"), block_samples=policy.get("block_samples"),
@@ -226,24 +229,28 @@ def execute(cfg, directory: Path, cancel, update):
                 cases=[], retests=[], label=cfg.get("label", ""), **{k: cfg[k] for k in keys})
     jobs = plan(cfg)
     enabled = cfg["recovery"]["enabled"]
-    total = len(jobs) * (2 if enabled else 1)
+    total = len(jobs)
+
+    def processing(i):
+        return dict(cfg["processing"], delay_ms=jobs[i][0]["work_ms"])
 
     def perform(i, policy=None, methods=None):
         retry = policy is not None
+        policy = policy or processing(i)
         number = i + 1
         position = len(jobs) + len(data["retests"]) + 1 if retry else number
         phase = "Reconstruction" if retry else "Baseline"
         def progress(fraction, message):
-            update(position, total, fraction, f"{phase} · {message}")
+            update(position, total, fraction, f"{phase} · {policy['delay_ms']:g} ms of work · {message}")
 
         specs = [dict(s, retry=retry) for s in jobs[i]]
         progress(0, "Opening LSL connections")
-        trial = run_case(dict(cfg, processing=policy or cfg["processing"]), specs, cancel, progress)
+        trial = run_case(dict(cfg, processing=policy), specs, cancel, progress)
         if trial is None:
             cancel.set()
             return
         trial.update(number=number, channels=specs[0]["channels"], rate=specs[0]["rate"],
-                     phase=phase.lower(), methods=methods or [], processing=policy or cfg["processing"],
+                     phase=phase.lower(), methods=methods or [], processing=policy,
                      load=sum(s["channels"] * s["rate"] for s in specs),
                      names=[s["name"] for s in specs],
                      requested=[{k: s[k] for k in ("name", "channels", "rate")} for s in specs])
@@ -257,11 +264,13 @@ def execute(cfg, directory: Path, cancel, update):
     if enabled and not cancel.is_set():
         # Complete every baseline before selecting entire failed settings.
         step = cfg["repeats"]
-        for start in range(0, len(jobs), step):
+        failed = [i for i in range(0, len(jobs), step)
+                  if any(c["status"] == "fail" for c in data["cases"][i:i + step])]
+        total += len(failed) * step
+        for start in failed:
             group = data["cases"][start:start + step]
-            if not any(c["status"] == "fail" for c in group):
-                continue
-            policy, methods = reconstruction.retry_plan(cfg, jobs[start], group)
+            current = dict(cfg, processing=processing(start))
+            policy, methods = reconstruction.retry_plan(current, jobs[start], group)
             for i in range(start, start + step):
                 if cancel.is_set():
                     break

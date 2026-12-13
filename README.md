@@ -2,7 +2,7 @@
 
 Run a repeatable Lab Streaming Layer (LSL) test on a local computer, test the LAN with a second computer, or inspect several live device streams at once. The browser interface runs locally. No account or cloud upload is required.
 
-**[One-page results (PDF)](examples/reconstruction/summary.pdf) · [Offline reports (ZIP)](examples/reconstruction/reports.zip) · [Guided simulations](docs/reconstruction.md)**
+**[Processing time and the first failure (PDF)](examples/reconstruction/processing-time.pdf) · [Channel and rate map (PDF)](examples/reconstruction/ranges.pdf) · [One-page results (PDF)](examples/reconstruction/summary.pdf) · [Offline reports (ZIP)](examples/reconstruction/reports.zip) · [Guided simulations](docs/reconstruction.md)**
 
 [Earlier 64-channel timing results](examples/processing/summary.pdf) · [Test profiles and interpretation](examples/processing/README.md) · [Multistream report](examples/test-summary.pdf) · [Two-computer test](docs/network.md) · [Building executables](docs/distribution.md) · [Measurement guide](docs/measurements.md) · [Review prompt](docs/review-prompt.md)
 
@@ -32,15 +32,16 @@ If `pyenv` reports `python: command not found`, the launcher can still use an in
 
 The launcher installs packages into `.venv-bench`. For the VS Code Run button, use **Python: Select Interpreter** and choose `.venv-bench/bin/python` after the first launch. On Windows choose `.venv-bench\Scripts\python.exe`.
 
-### First measurement
+### Run a test
 
-1. Under **Guided simulation**, select **Process a sliding window** and click **Load example → Start test**. At 500 Hz the latest second contains 500 rows per channel. A chunk of 25 new rows makes the next update eligible. The example simulates 10 ms of processing per update.
-2. Open **View report**. Read the finding and suggested action first. **Direct** passed immediately. **Recovered** passed all repeats after a change. **Outside** missed a requirement. **Review** needs more evidence.
-3. To look up values and inspect the signal, expand **Measurements, comparison and signal plots**. Use **+**, **−** and the slider for a closer look.
-4. In **Reports**, select one or several runs. **One-page summary** shows a visual map, with the numbers under **Measurements and limits**. Choose **Print / Save PDF** with A4 paper. **Summary HTML** saves an offline copy. Very large selections shrink to fit, so split them by setup for easier reading.
-5. Save the settings from **Settings → Save configuration**. Use **Import JSON** to repeat the setup. Add a test name to distinguish sites, hardware or network conditions.
+1. Choose **Synchronization** to record the 13 preset signals together, or **Stress test** to check channel counts and sampling rates. Click **Start test** to use the defaults.
+2. **Time per update** is the simulated work for one sender, each time its window moves forward. Try `1 10 20 25 30` for five separate measurements. The default window is one second, updated every 50 ms. At 500 Hz each update adds 25 samples per channel.
+3. Open **View report**. Read the target, first measurement and retry. Green means passed. Purple means passed after changes. Red means failed. The timing diagram explains the terms. Expand the details only if you need signal plots or Python examples.
+4. In **Reports**, select runs and choose **One-page summary** to print or save a PDF. Use **Summary HTML** for an offline copy. A large selection can shrink the printout, so group related tests.
 
-For a guided comparison choose **Can the consumer keep up?**. For the full 13-stream setup launch without an example and use **Simulated → Synchronization**. New profiles automatically retry failed settings after the entire baseline. Imported profiles without a `recovery` section run the baseline only. See [what recovery changes](docs/reconstruction.md).
+A range like `20:25:1` tests 20 through 25 ms in steps of 1 ms. The sweep runs each combination separately. The report keeps two parameters fixed while comparing the third. It flags a higher point passing after a failure. Only the measured points are known.
+
+For a specific fault, open **More settings → Simulate a problem**. Choose a question and load its example. **Restore default settings** clears the injected faults. See [the examples and retry methods](docs/reconstruction.md).
 
 <details>
 <summary>Reproduce earlier 64-channel delay tests</summary>
@@ -49,9 +50,9 @@ For a guided comparison choose **Can the consumer keep up?**. For the full 13-st
 1. Open **Settings → Import JSON**. Choose `examples/processing/auto.json` from the repository, or `profiles/auto.json` from a packaged build. Run the test. Automatic batching sends about 250 chunks/s at both 500 Hz and 20,000 Hz.
 2. Repeat with `recorder.json` to measure blocking reads at 500 Hz. Compare **Read age** for all samples with **Newest** for the last sample of each read. A low newest age can hide older samples in the batch.
 3. Compare `slow.json` and `batched.json`. Both spend 3 ms per job. At 500 Hz, one sample arrives every 2 ms. Processing one sample per job creates backlog. Five per job leaves more time between jobs.
-4. Compare `online.json`, `polling.json` and `overrun.json` for a sliding-window application. Use `drift.json` to verify a known +500 ppm source. Choose **Fail on any delay over budget** under **Pass criteria** for hard deadlines.
+4. Compare `online.json`, `polling.json` and `overrun.json` for a sliding-window application. Use `drift.json` to verify a known +500 ppm source. Choose **Fail if even one delay exceeds its limit** under **What counts as a pass?** for hard deadlines.
 
-Under **Processing**, choose **Receive only**, **Process every chunk in order** or **Process the latest window**. Older profiles use sample counts for window and step. New time-based windows convert durations to whole rows separately for each sender. See [measurements](docs/measurements.md) for formulas and [earlier profiles](examples/processing/README.md) for measured examples.
+Under **More settings**, choose **Receive only**, **Process every chunk in order** or **Update the latest window**. Older profiles use sample counts for window and step. New time-based windows convert durations to whole rows separately for each sender. See [measurements](docs/measurements.md) for formulas and [earlier profiles](examples/processing/README.md) for measured examples.
 
 </details>
 

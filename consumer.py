@@ -75,8 +75,11 @@ class Consumer:
                     with self.lock:
                         reader.queued, reader.busy = False, True
                         last = reader.accepted
-                        reader.skipped += (last - reader.next_end) // reader.hop
-                        reader.next_end = last + reader.hop
+                        # Keep the original schedule. A late worker must not move
+                        # the next deadline and hide accumulated missed updates.
+                        missed = (last - reader.next_end) // reader.hop
+                        reader.skipped += missed
+                        reader.next_end += (missed + 1) * reader.hop
                     first = last - reader.window
                 for begin in range(first, last, reader.window or self.block):
                     part = slice(first, last) if self.latest else slice(begin, min(begin + self.block, last))

@@ -104,7 +104,8 @@ def test_all_baselines_run_first_then_every_repeat_of_failed_points(tmp_path, mo
     assert cfg["processing"]["block_samples"] == 5
     assert "123456789" not in json.dumps(compact(data))
     text = standalone([compact(data)])
-    assert "Recovered" in text and "Outside" in text and "90 !" in text
+    assert "Passed after changes" in text and "Failed" in text and "90 ms" in text
+    assert "Outside" not in text and "First failure at 500 Hz" in text
     with (tmp_path / "metrics.csv").open(encoding="utf-8-sig") as file:
         rows = list(csv.DictReader(file))
     assert len(rows) == 10 and rows[-1]["phase"] == "reconstruction"

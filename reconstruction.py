@@ -52,6 +52,7 @@ def evidence(cases, strict):
                   sync=max((c["sync"]["max_ms"] for c in cases if c["sync"].get("max_ms") is not None), default=None),
                   native=worst(cases, "native_ms"), queue=worst(cases, "queue_ms"),
                   passed=sum(c["status"] == "pass" for c in cases), completed=len(cases),
+                  mismatches=sum(s.get("mismatches") or 0 for s in rows),
                   missing=(sum(s["missing"] for s in rows) if rows and all(
                       s.get("missing") is not None for s in rows) else None),
                   unfinished=sum(s.get("unfinished") or 0 for s in rows),
@@ -70,8 +71,12 @@ def diagnose(cases, cfg):
         return "Connection", "Check the outlet ID and network. A reconnect cannot replay missed data."
     if "No complete online window" in issues:
         return "Window incomplete", "Use a longer trial so the first window can fill."
-    if any(s.get("missing") or s.get("mismatches") or s.get("gaps") for s in rows):
+    if any(s.get("mismatches") for s in rows):
+        return "Changed signal", "Check the sender format and verify channel order."
+    if any(s.get("missing") or s.get("gaps") for s in rows):
         return "Discontinuity", "Inspect counters and preserve gaps. Restart any affected analysis window."
+    if "is negative" in issues or "Clock correction" in issues:
+        return "Clock alignment", "Verify source timestamps and align both computers before measuring time."
     if "Sampling rate error" in issues or "Accumulated drift" in issues:
         return "Source drift", "Verify the device clock. Use a shared clock or resample a separate copy."
     if any(c["sync"]["status"] == "fail" for c in cases):
@@ -91,7 +96,7 @@ def diagnose(cases, cfg):
     if "Transport latency" in issues or "Sample age" in issues or "Prolonged gap" in issues:
         if cfg["mode"] == "simulated" and cfg["simulation"]["link_ms"]:
             return "Link delay", "Compare native transit with the added delay. Test a wired link on site."
-        if p["pull_timeout_ms"]:
+        if p["pull_timeout_ms"] and any(c.get("processing", p)["pull_timeout_ms"] for c in cases):
             return "Blocking read", "Try nonblocking reads. Compare the oldest and newest samples in each batch."
         return "Late delivery", "Check batching, scheduling and link load with a timed probe."
     if all(c["status"] == "pass" for c in cases):
@@ -135,7 +140,7 @@ def qualify(data, cfg, jobs):
         label = (f'{specs[0]["channels"]} ch × {specs[0]["rate"]:g} Hz' if len(specs) == 1
                  else f'{len(specs)} streams · {sum(s["channels"] for s in specs)} ch')
         remaining = diagnose(after, cfg)[0] if after else None
-        points.append(dict(label=label, channels=[s["channels"] for s in specs],
+        points.append(dict(label=label, work_ms=specs[0]["work_ms"], channels=[s["channels"] for s in specs],
                            rates=[s["rate"] for s in specs], rounds=rounds, level=level, cause=cause, advice=advice,
                            remaining=remaining, methods=after[0]["methods"] if after else [],
                            before=evidence(before, cfg["strict_timing"]),

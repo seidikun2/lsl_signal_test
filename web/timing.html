@@ -1,0 +1,32 @@
+<div style="font:14px/1.5 system-ui,sans-serif;color:#35415d">
+<svg viewBox="0 0 480 210" role="img" aria-label="Time from recording one sample to finishing the calculation" style="display:block;width:100%;height:auto;max-width:680px;margin:auto">
+ <rect width="480" height="210" rx="14" fill="#f6f7fc"/>
+ <g font-size="12" font-weight="600" text-anchor="middle" fill="#263353">
+  <text x="40" y="25">Record</text><text x="140" y="25">Send</text><text x="240" y="25">Read</text><text x="340" y="25">Start work</text><text x="440" y="25">Finish</text>
+ </g>
+ <path d="M40 43H440l-6-4m6 4-6 4" stroke="#828da5" stroke-width="2" fill="none"/>
+ <path d="M40 44V182M140 44V113M240 44V148M340 44V79M440 44V182" stroke="#a5adc4" stroke-dasharray="3 4"/>
+ <g fill="#4a5082"><circle cx="40" cy="43" r="4"/><circle cx="140" cy="43" r="4"/><circle cx="240" cy="43" r="4"/><circle cx="340" cy="43" r="4"/><circle cx="440" cy="43" r="4"/></g>
+ <g fill="none" stroke-width="26"><path d="M40 74H140" stroke="#e0e6f4"/><path d="M140 74H240" stroke="#cce9ff"/><path d="M240 74H340" stroke="#f8e4bc"/><path d="M340 74H440" stroke="#bcebdd"/><path d="M40 117H240" stroke="#4565b6"/><path d="M40 160H440" stroke="#6445c8"/></g>
+ <g text-anchor="middle" fill="#243451" font-size="12">
+  <text x="90" y="78">Build chunk</text><text x="190" y="78">Delivery</text><text x="290" y="78">Queue</text><text x="390" y="78">Processing</text>
+  <text x="140" y="121" fill="white">Time to read</text><text x="240" y="164" fill="white">Time to result</text>
+  <text x="240" y="197" fill="#67748f">One sample from left to right · Illustration only</text>
+ </g>
+</svg>
+<p><b>Delivery</b> runs from sending the chunk to reading it in the application. It includes waiting inside LSL. A live device needs a send time to measure it.</p>
+<p><b>Time to read</b> starts when the device records the sample. This is sometimes called sample age. A sample can wait for the rest of its chunk before it is sent.</p>
+<p><b>Time to result</b> includes the wait for processing and the calculation itself. For a sliding window, start the clock at the newest sample in that window.</p>
+<p><b>Processing time</b> is the work simulated per update, per sender. The measured time also includes reading the values, calculating their mean and any scheduling delays.</p>
+<svg viewBox="0 0 480 108" role="img" aria-label="Drift grows over time. A fixed separation between reference pulses shows an alignment error." style="width:100%;height:auto;margin:12px auto;display:block;max-width:680px">
+ <g fill="#f6f7fc"><rect width="235" height="108" rx="12"/><rect x="245" width="235" height="108" rx="12"/></g>
+ <g font-size="12" fill="#263353" text-anchor="middle" font-weight="600"><text x="118" y="23">Drift grows over time</text><text x="362" y="23">Signals out of sync</text></g>
+ <g fill="none" stroke-width="2.4" stroke-linejoin="round"><path stroke="#6244d6" d="M18 54h10v-16h5v16h47v-16h5v16h47v-16h5v16h47v-16h5v16h22M260 54h30v-16h5v16h105v-16h5v16h55"/>
+ <path stroke="#058d7e" d="M18 88h10v-16h5v16h55v-16h5v16h55v-16h5v16h55v-16h5v16h6M260 88h54v-16h5v16h105v-16h5v16h31"/>
+ <path stroke="#d7753a" stroke-dasharray="3 2" d="M80 60h8m44 0h16m36 0h24m82 0h24m86 0h24"/></g>
+</svg>
+<p><b>Drift</b> is the accumulated difference between the expected and observed sampling times. A rate error of 1,000 parts per million (ppm) adds roughly 1 ms every second.</p>
+<p><b>Synchronization</b> compares the time of the same event across devices. A fixed gap can exist even if neither clock drifts. For live signals, record common pulses.</p>
+<p><b>Jitter</b> means uneven spacing between consecutive time stamps. A missing sample is a hole in the data. A skipped update means a calculation was missed, even if all the data arrived.</p>
+<p><b>95th percentile (p95)</b> is the delay at the 95% mark after sorting the observations. Slower events can still occur. Use the maximum if every result must arrive on time.</p>
+</div>

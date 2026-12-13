@@ -66,7 +66,7 @@ function editor(index=-1,found=null){
     ${field(mode()?'Name':'Exact stream name','name','required maxlength="256"',fixed)}
     ${mode()?`<label>Signal type<select name="kind">${[...new Set([...Object.keys(palette),s.kind])].map(k=>`<option ${s.kind===k?'selected':''}>${esc(k)}</option>`).join('')}</select></label>`:field('Source ID (optional)','source_id','maxlength="512"',fixed)}
     <div class="pair">${field('Channels','channels','type=number required min=1 max=2048',fixed)}${field('Rate (Hz)','rate','type=number required min=0.1 step=any max=100000',fixed)}</div>
-    ${mode()?`<div class="pair">${field('Start (s)','offset_s','type=number min=0 max=600 step=any required')}${field('Drift (ppm)','ppm','type=number min=-50000 max=50000 step=any required')}</div><p>Use 0 ppm for the baseline. Positive values increase the sampling rate.</p>`:
+    ${mode()?`<div class="pair">${field('Start (s)','offset_s','type=number min=0 max=600 step=any required')}${field('Drift (ppm)','ppm','type=number min=-50000 max=50000 step=any required')}</div><p>Rate error in parts per million. Use 0 for normal timing. At +1,000 ppm the clock gains about 1 ms every second.</p>`:
     `${field('Pulse channel (optional)','trigger','type=number min=1')}<p>Enter the channel number that captures the shared pulses, starting at 1. The channel count and sampling rate must match the LSL source.</p>`}
     <div class="modalfoot"><button type="button" id="back">Cancel</button><button class="primary">${index<0?'Add':'Save changes'}</button></div></form>`);
   $('#back').onclick=()=>modal.close();
@@ -97,19 +97,19 @@ function rows(){
   const emg=data.filter(s=>s.kind==='EMG');
   const group=mode()&&emg.length>1&&emg.every(s=>s.channels===emg[0].channels&&s.rate===emg[0].rate&&s.ppm===emg[0].ppm);
   const iconButton=(key,title,i)=>`<button data-${key}="${i}" class="iconbtn ${key==='trash'?'danger':''}" title="${esc(title)}" aria-label="${esc(title)}">${icon(key)}</button>`;
-  const tr=(s,i,sub=false)=>`<tr class="${sub?'sub':''}"><td><div class="inline">${tile(s)}${esc(s.name)}</div></td><td>${s.channels}</td><td>${number(s.rate)}</td>${mode()?`<td>${number(s.offset_s)}</td><td>${number(s.ppm)}</td>`:`<td>${s.trigger??'—'}</td>`}<td>${iconButton('pen','Edit '+s.name,i)}${iconButton('trash','Remove '+s.name,i)}</td></tr>`;
+  const tr=(s,i,sub=false)=>`<tr class="${sub?'sub':''}"><td><div class="inline">${tile(s)}${esc(s.name)}</div></td><td>${s.channels}</td><td>${number(s.rate)}</td>${mode()?`<td>${number(s.offset_s)}</td>`:`<td>${s.trigger??'—'}</td>`}<td>${iconButton('pen','Edit '+s.name,i)}${iconButton('trash','Remove '+s.name,i)}</td></tr>`;
   return data.map((s,i)=>{
     if(!group||s.kind!=='EMG')return tr(s,i);
     if(s!==emg[0])return '';
     const times=emg.map(s=>s.offset_s);
-    return `<tr><td><div class="inline">${tile(s)}<button class="plain" id="expand" aria-expanded="${expanded}">EMG × ${emg.length} ${icon(expanded?'up':'down')}</button></div></td><td>${s.channels} each</td><td>${number(s.rate)}</td><td>${number(Math.min(...times))} – ${number(Math.max(...times))}</td><td>${number(s.ppm)}</td><td><button class="iconbtn" id="group" title="Show or hide senders" aria-label="Show or hide senders">${icon('layers')}</button></td></tr>`+
+    return `<tr><td><div class="inline">${tile(s)}<button class="plain" id="expand" aria-expanded="${expanded}">EMG × ${emg.length} ${icon(expanded?'up':'down')}</button></div></td><td>${s.channels} each</td><td>${number(s.rate)}</td><td>${number(Math.min(...times))} – ${number(Math.max(...times))}</td><td><button class="iconbtn" id="group" title="Show or hide senders" aria-label="Show or hide senders">${icon('layers')}</button></td></tr>`+
       (expanded?emg.map(v=>tr(v,data.indexOf(v),true)).join(''):'');
   }).join('');
 }
 function renderSenders(){
   const n=senders().length;
   $('#senders').innerHTML=`<div class="cardhead"><h2>Senders <span class="count">${n}</span></h2><div class="inline">${!mode()?`<button class="compact" id="discover" ${n>=32?'disabled':''}>${icon('search')} Scan network</button>`:''}<button id="add" class="accent compact" ${n>=32?'disabled':''}>${icon('plus')} Add</button></div></div>`+
-    (n?`<div class="tablewrap"><table class="senders"><thead><tr><th>Name</th><th>Channels</th><th>Rate (Hz)</th>${mode()?'<th>Start (s)</th><th>Drift (ppm)</th>':'<th>Pulse channel</th>'}<th aria-label="Actions"></th></tr></thead><tbody>${rows()}</tbody></table></div>`:'<div class="empty"><p>Add a sender to start the test.</p></div>');
+    (n?`<div class="tablewrap"><table class="senders"><thead><tr><th>Name</th><th>Channels</th><th>Rate (Hz)</th>${mode()?'<th>Start (s)</th>':'<th>Pulse channel</th>'}<th aria-label="Actions"></th></tr></thead><tbody>${rows()}</tbody></table></div>`:'<div class="empty"><p>Start your LSL senders, then scan the network or enter their names.</p></div>');
   // Keep the units alongside each value when rows stack on small screens.
   const table=$('table.senders');
   if(table){
@@ -175,167 +175,94 @@ const observer=new ResizeObserver(preview);
 function renderPreview(){
   observer.disconnect();
   const panel=$('#preview');
-  if(!mode()){
-    panel.innerHTML=`<div class="empty">${icon('radio')}<h2>Local network acquisition</h2><p>Start your LSL senders and scan the network. To verify physical synchronization, select the channel that records shared pulses on each source.</p></div>`;
-  }else if(!senders().length)panel.innerHTML='<div class="empty"><p>No signals to display.</p></div>';
+if(!senders().length)panel.innerHTML='<div class="empty"><p>No signals to display.</p></div>';
   else{
     panel.innerHTML=`<div class="cardhead"><h2>${icon('wave')}Signal preview</h2><select id="window" aria-label="Preview window">${[1,2,5,10,30,60,600].map(s=>`<option value="${s}" ${s===span?'selected':''}>${s} s window</option>`).join('')}</select></div><div class="scope"><canvas id="scope" role="img" aria-label="Planned waveform for the first channel of each sender type"></canvas></div>`;
     $('#scope').style.height=Math.max(parseInt(getComputedStyle($('#scope')).height),new Set(senders().map(s=>s.kind)).size*49+24)+'px';
     $('#window').onchange=e=>{span=+e.target.value;preview()};
     observer.observe($('#scope'));document.fonts.ready.then(preview);
   }
-  $('#note').textContent=mode()?'The preview scales each signal separately and shows one channel per type. Simulated senders run locally and stop after each trial.':'The application closes its local receivers after each trial. External senders keep running.';
 }
-function renderGrid(){
-  observer.disconnect();
-  $('#preview').innerHTML=`<div class="cardhead"><h2>${icon('activity')}Load ranges</h2></div>
-    <div class="gridform"><p>Enter space-separated values or a range in <b>start:end:step</b> format. Use a decimal point for fractional rates.</p>
-    <div class="pair"><label>Channels<input id="channels" value="${cfg.sweep.channels.join(' ')}"></label><label>Rates (Hz)<input id="rates" value="${cfg.sweep.rates.join(' ')}"></label></div>
-    <p>Each trial uses one EEG sender. All repetitions of a combination run before the next load starts.</p></div>`;
-  $('#channels').oninput=$('#rates').oninput=updateGrid;
-  $('#note').textContent='Only tested combinations that pass every repetition count toward capacity. Payload excludes the two control fields per sample.';
-  updateGrid();
-}
-function parseGrid(text,integral){
+let lessons, defaults, inputError;
+function parseRange(text, kind) {
   const values=[];
-  for(const item of text.trim().split(/[\s,;]+/)){
-    const parts=item.split(':').map(Number);
-    const [start,end,step]=parts;
+  for(const entry of text.trim().split(/[\s,;]+/)){
+    const parts=entry.split(':');
+    if(parts.some(x=>!x))throw Error('Enter a value for '+kind+'.');
+    const [start,end,step]=parts.map(Number);
     if(parts.length===1)values.push(start);
     else if(parts.length===3&&step>0&&end>=start&&(end-start)/step<64){
       for(let i=0;i<=Math.floor((end-start)/step+1e-10);i++)values.push(+((start+i*step).toFixed(8)));
-    }else throw Error('Check the range and step size.');
+    }else throw Error('Use start:end:step for '+kind+'.');
   }
-  if(values.length>64||values.some(v=>!Number.isFinite(v)||v<=0||integral&&!Number.isInteger(v)))throw Error('Use up to 64 positive values. Channel counts must be integers.');
+  if(values.length>64||values.some(v=>!Number.isFinite(v)||v<0||(!v&&kind!=='processing time')||
+      kind==='channels'&&!Number.isInteger(v)))throw Error('Check the values for '+kind+'.');
   return [...new Set(values)].sort((a,b)=>a-b);
 }
-let gridError='';
-function updateGrid(){
+function updatePlan(){
+  const p=cfg.processing, method=$('#workMode').value, windowed=method==='window', read=method==='read';
+  const byTime=windowed&&!p.window_samples;
+  $('#workFields').hidden=read;
+  $('#historyField').hidden=!windowed;
+  $('#batchField').hidden=method!=='chunk'||!cfg.recovery.enabled;
+  $('#delayField').hidden=$('#rangeHint').hidden=read;
+  $('#costName').textContent=windowed?'Time per update (ms)':'Time per chunk (ms)';
+  $('#workSize').textContent=byTime?'Window (seconds)':'Window (samples)';
+  $('#workStep').textContent=byTime?'Update every (ms)':windowed?'New samples per update':'Samples per chunk';
+  inputError='';
   try{
-    const c=parseGrid($('#channels').value,true),r=parseGrid($('#rates').value,false);
-    if(c.length*r.length*cfg.repeats>256)throw Error('Reduce the sweep to 256 trials or fewer.');
-    gridError='';cfg.sweep={...cfg.sweep,channels:c,rates:r};
-    $('#senders').innerHTML=`<div class="cardhead"><h2>Load matrix <span class="count">${c.length*r.length}</span></h2><p class="hint">Values per second</p></div>
-    <div class="tablewrap"><table><thead><tr><th>Channels</th>${r.map(v=>`<th style="text-align:center">${number(v)} Hz</th>`).join('')}</tr></thead>
-    <tbody>${c.map(v=>`<tr><td>${v}</td>${r.map(f=>`<td class="gridtd">${number(v*f)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-  }catch(e){gridError=e.message; $('#senders').innerHTML=`<p class="empty">${esc(gridError)}</p>`}
-  summary();
+    if(stress()){
+      cfg.sweep.channels=parseRange($('#channels').value,'channels');
+      cfg.sweep.rates=parseRange($('#rates').value,'sampling rates');
+    }
+    const times=read?[0]:parseRange($('#delay').value,'processing time');
+    if(times.at(-1)>1000)throw Error('Processing time cannot exceed 1,000 ms.');
+    if(method==='chunk'&&!times[0])throw Error('Choose a positive time per chunk or Receive only.');
+    p.delay_ms=times[0];
+    if(times.length>1)cfg.sweep.processing_ms=times;
+    else delete cfg.sweep.processing_ms;
+    if(windowed&&!(p.window_ms||p.window_samples))throw Error('Enter the length of the window.');
+    if(byTime&&(!(p.step_ms>0)||p.step_ms>p.window_ms))throw Error('Choose an update interval within the window.');
+    if(windowed&&byTime&&p.window_ms>1000*cfg.duration)throw Error('Increase the test duration to fit one full window.');
+    const n=(stress()?cfg.sweep.channels.length*cfg.sweep.rates.length:1)*times.length;
+    const runs=n*cfg.repeats;
+    if(runs>256||(!stress()&&senders().length*runs>320))throw Error('Choose fewer settings or repeats.');
+    const extra=stress()?0:Math.max(0,...senders().map(s=>s.offset_s));
+    $('#combinations').textContent=n+(n===1?' setting':' settings');
+    $('#summary').textContent=runs+(runs===1?' run':' runs')+' · '+number((cfg.duration+extra)*runs)+' s of recording';
+    $('#estimate').textContent=cfg.recovery.enabled?'Failed settings run again.':'Each run uses the original settings.';
+    const scope=stress()?'one sender':'each sender';
+    $('#loadHint').textContent=read?'Measure delivery only. No calculation runs.':windowed?
+      (byTime?`Every ${p.step_ms} ms, process the last ${number(p.window_ms/1000)} s from ${scope}.`:
+        `Process the latest ${p.window_samples} samples after every ${p.block_samples} new samples.`):
+      `Process each group of ${p.block_samples} samples in order.`;
+    $('#rangeHint').textContent=read?'':times.length>1?`Each of the ${times.length} times runs separately.`:
+      'Simulated work per sender. Try one time or a list like 1 5 10.';
+  }catch(e){inputError=e.message; $('#summary').textContent='Check your settings';$('#estimate').textContent='';$('#combinations').textContent=''}
+  const injected=mode()&&(Object.values(cfg.simulation).some(Boolean)||(stress()?cfg.sweep.ppm:cfg.senders.some(s=>s.ppm)));
+  const message=inputError||(injected?'A simulated fault is active. Restore defaults for a normal run.':'');
+  $('#warning').textContent=message;
+  $('#warning').hidden=!message;
 }
-function workMode(){
-  const p=cfg.processing;
-  return p.window_ms||p.window_samples?'window':p.delay_ms?'chunk':'read';
-}
-// Illustrate the analysis history separately from measured and preview signals.
-$('#windowWave').setAttribute('d', Array.from({length:641},(_,i)=>{
-  const y=24+9*Math.sin(i*.18)+5*Math.sin(i*.39)+3*Math.sin(i*.026)+2*Math.cos(i*.77);
-  return (i?'L':'M')+i+' '+y.toFixed(1);
-}).join(' '));
-function loopInfo(){
-  const p=cfg.processing,kind=$('#workMode').value;
-  const rate=stress()?Math.max(...cfg.sweep.rates):senders()[0]?.rate;
-  const step=p.window_ms?p.step_ms:p.block_samples*1000/rate;
-  const history=p.window_ms||p.window_samples*1000/rate;
-  if(kind==='window' && step>0 && history>0){
-    $('#windowDiagram').style.setProperty('--chunk',Math.min(100,100*step/history)+'%');
-  }
-  const status=$('#loopStatus');
-  const over=kind!=='read'&&p.delay_ms>=step;
-  status.textContent=kind==='read'?'Receiver only':over?'Work may fall behind':kind==='window'?'Sliding window':'In order';
-  status.classList.toggle('warn',over);
-  $('#loadHint').textContent=kind==='read'?'Measure delivery with processing off.':
-    kind==='chunk'?'Each job processes a complete chunk in arrival order.':
-    (Number.isFinite(rate)&&rate?`At ${number(rate)} Hz, use the latest ${Math.max(1,Math.round(history*rate/1000))} samples. Update after ${Math.max(1,Math.round(step*rate/1000))} new samples.`:
-      'Add a sender to see how many samples fit in the window.');
-}
-function workControls(){
-  const p=cfg.processing;
-  const modeField=$('#workMode');
-  modeField.value=workMode();
-  const configure=()=>{
-    const kind=modeField.value, online=kind==='window',samples=online&&!p.window_ms;
-    $('#workFields').hidden=kind==='read';
-    $('#historyField').hidden=$('#windowDiagram').hidden=!online;
-    $('#workCost').textContent=online?'Time per update (ms)':'Time per chunk (ms)';
-    $('#workSize').textContent=samples?'History (samples)':'Window (seconds)';
-    $('#workStep').textContent=online?(samples?'New samples per update':'New chunk every (ms)'):'Samples per chunk';
-    $('#windowSize').value=samples?p.window_samples:(p.window_ms||1000)/1000;
-    $('#block').value=p.window_ms?p.step_ms:p.block_samples;
-    $('#delay').value=p.delay_ms;
-    $('#windowSize').oninput=e=>{
-      if(samples)p.window_samples=e.target.valueAsNumber;
-      else p.window_ms=e.target.valueAsNumber*1000;
-      loopInfo();
-    };
-    $('#block').oninput=e=>{p[online&&!samples?'step_ms':'block_samples']=e.target.valueAsNumber;loopInfo()};
-    $('#delay').oninput=e=>{p.delay_ms=e.target.valueAsNumber;loopInfo()};
-    recoveryInfo();loopInfo();
-  };
-  modeField.onchange=()=>{
-    const kind=modeField.value;
+function processingControls(){
+  const p=cfg.processing, kind=$('#workMode');
+  kind.value=(p.window_ms||p.window_samples)?'window':p.delay_ms?'chunk':'read';
+  $('#windowSize').value=p.window_samples||(p.window_ms||1000)/1000;
+  $('#block').value=p.window_ms?p.step_ms:p.block_samples;
+  $('#delay').value=(cfg.sweep.processing_ms||[p.delay_ms]).join(' ');
+  kind.onchange=()=>{
+    delete cfg.sweep.processing_ms;
     delete p.step_ms;delete p.window_ms;
-    p.window_samples=0;p.block_samples=1;
-    if(kind==='window'){p.window_ms=1000;p.step_ms=50;p.delay_ms=1}
-    if(kind==='chunk'){p.block_samples=10;p.delay_ms=3}
-    if(kind==='read')p.delay_ms=0;
-    configure();
+    Object.assign(p,{window_samples:0,block_samples:1,delay_ms:0});
+    if(kind.value==='window')Object.assign(p,{window_ms:1000,step_ms:50,delay_ms:1});
+    if(kind.value==='chunk')Object.assign(p,{block_samples:10,delay_ms:3});
+    processingControls();updatePlan();
   };
-  configure();
-}
-let lessons={};
-function showQuestion(){
-  const item=lessons[$('#lesson').value];
-  $('#question').textContent=item?.description||'';
-}
-$('#lesson').onchange=showQuestion;
-$('#applyLesson').onclick=()=>{
-  const item=lessons[$('#lesson').value];
-  cfg={...structuredClone(item.config),real:cfg.real};
-  $('#advanced').open=false;
-  $('#faults').open=Object.values(cfg.simulation).some(Boolean);
-  render();notify('Example loaded. Select Start test to measure it.');
-};
-function configureRecovery(){
-  $('#learn').hidden=$('#faults').hidden=!mode();
-  $('#skewField').hidden=stress();
-  const r=cfg.recovery;
-  $('#retry').checked=r.enabled;
-  $('#retry').onchange=e=>{r.enabled=e.target.checked;recoveryInfo();summary()};
-  for(const [id,obj,key] of [['link',cfg.simulation,'link_ms'],['jitter',cfg.simulation,'jitter_periods'],
-    ['skew',cfg.simulation,'skew_ms'],['drop',cfg.simulation,'gap_ms'],['batch',r,'batch_samples'],['cpu',r,'cpu_percent']]){
-    const field=$('#'+id);field.value=obj[key];
-    field.oninput=()=>{obj[key]=field.valueAsNumber};
-  }
-  recoveryInfo();
-}
-function recoveryInfo(){
-  const enabled=cfg.recovery.enabled;
-  $('#batchHint').hidden=$('#batchField').hidden=!enabled||$('#workMode').value!=='chunk';
-  $('#retryHint').hidden=mode()||!enabled;
-  $('#retryHint').textContent='Keep the senders running for the repeat.';
-}
-function configureLoop(){
-  workControls();
-  $('#pushField').hidden=!mode();
-  $('#sweepField').hidden=!stress();
-  for(const [id,obj,key] of [['push',cfg,'push_samples'],['timeout',cfg.processing,'pull_timeout_ms'],['pullSize',cfg.processing,'pull_max_samples'] ]){
-    const field=$('#'+id);field.value=obj[key];
-    field.oninput=()=>{obj[key]=field.valueAsNumber;loopInfo();recoveryInfo()};
-  }
-  $('#sweepPpm').value=cfg.sweep.ppm;
-  $('#sweepPpm').oninput=e=>{cfg.sweep.ppm=e.target.valueAsNumber;loopInfo()};
-  $('#strict').checked=cfg.strict_timing;
-  $('#strict').onchange=e=>{cfg.strict_timing=e.target.checked;render()};
-  loopInfo();
-}
-function summary(){
-  loopInfo();
-  const data=senders(), n=cfg.sweep.channels.length*cfg.sweep.rates.length;
-  const total=data.reduce((sum,s)=>sum+s.channels*s.rate,0);
-  const items=stress()?{'Combinations':n,'Trials':n*cfg.repeats,'Peak load':number(Math.max(...cfg.sweep.rates)*Math.max(...cfg.sweep.channels))+' val/s'}:
-    {'Senders':data.length,'Channels':data.reduce((sum,s)=>sum+s.channels,0),'Payload':number(total)+' val/s'};
-  items[cfg.recovery.enabled?'Baseline duration':'Capture time']=number((cfg.duration+(stress()?0:Math.max(0,...data.map(s=>s.offset_s))))*cfg.repeats*(stress()?n:1))+' s';
-  delete items['Payload'];delete items['Peak load'];
-  $('#summary').innerHTML=Object.entries(items).map(([k,v])=>`<p>${k}<strong>${v}</strong></p>`).join('');
+  const time=!!p.window_ms;
+  $('#windowSize').oninput=e=>{
+    p[time?'window_ms':'window_samples']=e.target.valueAsNumber*(time?1000:1);updatePlan();
+  };
+  $('#block').oninput=e=>{p[time?'step_ms':'block_samples']=e.target.valueAsNumber;updatePlan()};
 }
 function render(){
   document.querySelectorAll('[data-mode],[data-test]').forEach(b=>{
@@ -343,24 +270,63 @@ function render(){
     b.classList.toggle('active',active);b.setAttribute('aria-pressed',active);
   });
   $('[data-test=stress]').disabled=!mode();
-  for(let k of ['duration','repeats']){
-    const el=$('#'+k);el.value=cfg[k];
-    el.oninput=()=>{cfg[k]=el.valueAsNumber||0;if(stress())updateGrid();else{summary();preview()}};
-  }
+  $('#ranges').hidden=!stress();
+  $('#senders').hidden=stress();
+  $('#previewPanel').hidden=stress()||!mode();
+  $('#skewField').hidden=stress();
+  $('#sweepField').hidden=!stress();
+  $('#faults').hidden=$('#pushField').hidden=!mode();
+  $('#channels').value=cfg.sweep.channels.join(' ');
+  $('#rates').value=cfg.sweep.rates.join(' ');
+  $('#channels').oninput=$('#rates').oninput=$('#delay').oninput=updatePlan;
   $('#label').value=cfg.label||'';
   $('#label').oninput=e=>cfg.label=e.target.value;
-  configureRecovery();
-  configureLoop();
-  const grade=cfg.strict_timing?'max':'p95';
-  const labels={drift_ppm:'Absolute drift (ppm)',drift_ms:'Peak drift (ms)',latency_ms:'Transport '+grade+' (ms)',age_ms:'Read age '+grade+' (ms)',result_ms:'Result age '+grade+' (ms)',sync_ms:'Sync error (ms)',timestamp_ms:'Stamp error '+grade+' (ms)'};
-  $('#limits').innerHTML=Object.entries(labels).filter(([k])=>!(k==='sync_ms'&&stress()||k==='timestamp_ms'&&!mode())).map(([k,label])=>`<label>${label}<input type="number" step="any" min="0" max="1000000" data-limit="${k}" value="${cfg.limits[k]}"></label>`).join('')+'<p class="hint">Limits are inclusive. Transport requires send times. Result age applies when processing is on.</p>';
-  $('#limits').querySelectorAll('input').forEach(el=>el.oninput=()=>cfg.limits[el.dataset.limit]=Number.isNaN(el.valueAsNumber)?null:el.valueAsNumber);
-  $('#senders').hidden=stress();
-  if(stress())renderGrid();else{renderPreview();renderSenders();summary()}
+  for(const [id,obj,key] of [
+    ['duration',cfg,'duration'],['repeats',cfg,'repeats'],['push',cfg,'push_samples'],
+    ['timeout',cfg.processing,'pull_timeout_ms'],['pullSize',cfg.processing,'pull_max_samples'],
+    ['link',cfg.simulation,'link_ms'],['jitter',cfg.simulation,'jitter_periods'],
+    ['skew',cfg.simulation,'skew_ms'],['drop',cfg.simulation,'gap_ms'],['sweepPpm',cfg.sweep,'ppm'],
+    ['batch',cfg.recovery,'batch_samples'],['cpu',cfg.recovery,'cpu_percent']]){
+    const field=$('#'+id);field.value=obj[key];
+    field.oninput=()=>{obj[key]=field.valueAsNumber;updatePlan()};
+  }
+  $('#retry').checked=cfg.recovery.enabled;
+  $('#retry').onchange=e=>{cfg.recovery.enabled=e.target.checked;updatePlan()};
+  $('#strict').checked=cfg.strict_timing;
+  $('#strict').onchange=e=>cfg.strict_timing=e.target.checked;
+  const labels={latency_ms:'Send to read (ms)',age_ms:'Record to read (ms)',result_ms:'Record to result (ms)',drift_ms:'Accumulated drift (ms)',drift_ppm:'Sampling rate error (ppm)',sync_ms:'Gap between signals (ms)',timestamp_ms:'Time stamp error (ms)'};
+  $('#limits').innerHTML=Object.entries(labels).filter(([k])=>!(k==='sync_ms'&&stress()||k==='timestamp_ms'&&!mode())).map(([k,label])=>`<label>${label}<input type="number" step="any" min="0" data-limit="${k}" value="${cfg.limits[k]}"></label>`).join('');
+  $('#limits').querySelectorAll('input').forEach(el=>el.oninput=()=>cfg.limits[el.dataset.limit]=el.valueAsNumber);
+  processingControls();
+  observer.disconnect();
+  if(!stress()){
+    renderSenders();
+    if(mode())renderPreview();
+  }
+  updatePlan();
 }
-document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{cfg.mode=b.dataset.mode;if(!mode())cfg.test='sync';render()});
-document.querySelectorAll('[data-test]').forEach(b=>b.onclick=()=>{cfg.test=b.dataset.test;if(stress())cfg.simulation.skew_ms=0; render()});
-const states={recovered:'Recovered',pass:'Passed',fail:'Failed',unknown:'Inconclusive',cancelled:'Canceled'};
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
+  cfg.mode=b.dataset.mode;
+  if(!mode())cfg.test='sync';
+  render();
+});
+document.querySelectorAll('[data-test]').forEach(b=>b.onclick=()=>{
+  if(cfg.test!==b.dataset.test&&Object.values(lessons).some(v=>v.title===cfg.label))cfg.label='';
+  cfg.test=b.dataset.test;
+  if(stress())cfg.simulation.skew_ms=0;
+  render();
+});
+function loadProfile(profile){
+  cfg={...structuredClone(profile),real:cfg.real};
+  $('#advanced').open=false;
+  expanded=false;
+  render();
+}
+$('#defaults').onclick=()=>loadProfile({...defaults,test:cfg.test,mode:cfg.mode});
+$('#lesson').onchange=()=>$('#question').textContent=lessons[$('#lesson').value].description;
+$('#applyLesson').onclick=()=>loadProfile(lessons[$('#lesson').value].config);
+$('#explain').onclick=$('#guide').onclick=()=>dialog('How timing works',$('#timing').innerHTML);
+const states={recovered:'Passed after changes',pass:'Passed',fail:'Failed',unknown:'Inconclusive',cancelled:'Canceled'};
 function links(id,download=false){
   const base='/runs/'+id+'/';
   return `<div class="inline"><a class="btn compact accent" href="${base}report.html" target="_blank" rel="noopener">${icon('file')}View report</a>${download?['report.html','metrics.csv','metrics.json','config.json'].map((f,i)=>`<a class="btn compact" href="${base+f}?download">${['HTML','CSV','JSON','Config'][i]}</a>`).join(''):''}</div>`;
@@ -421,13 +387,12 @@ async function poll(){
   catch{notify('Local connection lost. Retrying…');pollTimer=setTimeout(poll,2000)}
 }
 function check(){
-  if(stress()&&gridError)throw Error(gridError);
-  if($('#workMode').value==='window'&&!(cfg.processing.window_samples||cfg.processing.window_ms))throw Error('Choose a window duration.');
-  if($('#workMode').value==='chunk'&&!(cfg.processing.delay_ms>0))throw Error('Enter processing time above 0 or choose Receive only.');
+  updatePlan();
+  if(inputError)throw Error(inputError);
 }
 $('#start').onclick=async()=>{
   try{
-    check();$('#start').disabled=true;
+    if(!busy)check();$('#start').disabled=true;
     stage(await api(busy?'stop':'run',busy?{}:cfg));
   }catch(e){$('#start').disabled=false;notify(e.message)}
 };
@@ -450,15 +415,6 @@ $('#upload').onchange=async e=>{
   }catch(e){notify('Invalid configuration. '+e.message)}
   e.target.value='';
 };
-$('#guide').onclick=()=>dialog('Bench guide',`
-  <h3>Simulated test</h3><p>The default setup runs 13 senders on this computer. The preview illustrates the planned signals. Compare sent and received values in the report. Use the pencil icon to inject drift in ppm. Expand EMG to edit individual sources.</p>
-  <h3>Guided simulation</h3><p>Choose a question and load its settings. Each example isolates one timing problem. Start with the consumer example to see a direct pass, a recoverable load and overload.</p>
-  <h3>Reconstruction</h3><p>Each failed setting gets a new acquisition with all repeats. Look for Direct, Recovered or Outside in the report. Review means there is too little evidence. An exact signal can still miss a deadline. Skipped updates never count as a successful repair.</p>
-  <h3>Stress test</h3><p>Set the ranges and pass criteria. Start with short trials, then repeat longer tests at the loads you need. Capture time excludes setup and analysis.</p>
-  <h3>Processing</h3><p>Choose the window length, the interval between chunks and the time your algorithm needs per update. At 500 Hz, a 1 s window gets 25 new samples every 50 ms. The diagram highlights those new samples. The processing time simulates elapsed work on a shared worker.</p>
-  <p>Choose <b>Process every chunk in order</b> to track backlog, or <b>Receive only</b> to isolate delivery. Advanced settings control LSL reads and writes independently.</p>
-  <h3>Live LSL streams</h3><p>Use fixed-rate LSL sources. Sample age covers the time from acquisition to reading, including buffering and network delay. Measuring transport alone requires send times. To verify physical synchronization, record the same pulses on all sources.</p>
-  <h3>Stopping and quitting</h3><p>Stopping a test discards the current trial and keeps completed trials. Closing the tab leaves the local service running. Use the power button to release resources and quit.</p>`);
 $('#exit').onclick=()=>confirmAction('Quit LSL Bench','Any active test will stop. External senders will keep streaming.','Quit',async()=>{
   clearTimeout(pollTimer);
   try{await api('exit',{});document.body.innerHTML='<div class="empty"><h2>Application closed</h2><p>You can close this tab now.</p></div>'}
@@ -466,11 +422,11 @@ $('#exit').onclick=()=>confirmAction('Quit LSL Bench','Any active test will stop
 });
 (async()=>{
   try{
-    [cfg,lessons]=await Promise.all([api('config'),api('lessons')]);
+    [cfg,lessons,defaults]=await Promise.all([api('config'),api('lessons'),api('defaults')]);
     $('#lesson').innerHTML=Object.entries(lessons).map(([k,v])=>`<option value="${esc(k)}">${esc(v.title)}</option>`).join('');
     const match=Object.keys(lessons).find(k=>lessons[k].title===cfg.label);
     if(match)$('#lesson').value=match;
-    showQuestion();render();await poll();
+    $('#lesson').onchange();render();await poll();
   }
   catch(e){notify(e.message)}
 })();

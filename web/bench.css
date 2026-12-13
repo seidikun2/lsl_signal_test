@@ -96,24 +96,26 @@ dialog::backdrop{background:#151b3566;backdrop-filter:blur(3px)}dialog .cardhead
 #processing .gridform{padding-bottom:18px}
 #processing .count{white-space:normal}
 
-#learn{background:linear-gradient(112deg,#fff 25%,#f3f1ff);border-color:#dcd8fa}
-.picklesson{display:flex;gap:12px;align-items:center}
-.picklesson select{min-width:0;margin:0;font-weight:570}
-.picklesson button{white-space:nowrap}
-#recoveryPanel .strict{margin:0}
-#recoveryPanel .pair{align-items:flex-end}
-#faults{margin:0;border-bottom:0}
-#faults p{margin-top:12px}
-#progress .recovered,.pill.recovered{background:#e8ebff;color:#413bc5}
-@media(max-width:680px){.picklesson{flex-wrap:wrap}.picklesson button{width:100%}#recoveryPanel .cardhead,#learn .cardhead{flex-wrap:wrap;gap:12px}#learn .count{display:none}}
-
-#processing .strict{margin:0}
-#processing #advanced{margin:0;border-bottom:0}
-#advanced .pair{margin-bottom:13px}
-#advanced summary{padding-bottom:8px}
-#windowDiagram{font-size:12px;color:#5640c8}
-#windowDiagram .chunks{height:48px;margin-bottom:6px;border-radius:6px;overflow:hidden;background:linear-gradient(to left,#a8eee0 var(--chunk,5%),#ebe8ff var(--chunk,5%))}
-#windowDiagram svg{display:block;width:100%;height:100%}
-#windowDiagram strong{float:right;color:#07806a}
-#workMode{margin:0}
-#processing #windowSize{display:block}
+.wrap{max-width:1120px}
+.layout{grid-template-columns:320px minmax(0,1fr)}
+.plan{border-top:1px solid var(--line);margin:22px 0 16px;padding-top:18px}
+.plan p,#defaults,#explain{font-size:12px}
+#defaults,#explain{min-height:0;padding:0;color:var(--deep)}
+#workRow{display:flex;align-items:center;gap:22px}
+#delayField{flex:0 0 32%}
+#workRow p{color:#384360}#workRow #rangeHint{color:var(--muted)}
+#processing .strict{margin:0;font-size:13px;font-weight:470}
+.extras details{margin:0;border:0}
+.extras details+details{border-top:1px solid var(--line)}
+.extras summary{padding:17px 23px}
+.extras details details{border-top:1px solid var(--line)}
+.extras details details summary{padding:14px 0}
+#criteria p,#faults p,#advanced details label{margin:10px 0}
+#advanced details[open] details:not([open]) summary svg:last-child{transform:none}
+.picklesson{display:flex;gap:8px}.picklesson select{margin:0}
+#warning{border-radius:8px;padding:12px;background:#fff2db;color:#914509;font-size:13px}
+#modal:has(.timing),#modal:has(svg[aria-label]){width:min(650px,96%)}
+#modal p{margin:10px 0}
+.pill.recovered{color:#4335a3;background:#e8e4ff}
+@media(max-width:940px){.layout{grid-template-columns:1fr}.settings{display:block}.choices{display:flex;gap:8px}.choices button{flex:1;white-space:normal}.choices svg{display:none}.plan{margin:12px 0;padding-top:10px}.extras summary{padding-inline:15px}#workRow{display:block}#delayField{margin-bottom:10px}}
+@media(max-width:600px){.settings h3,.choices small{display:none}.choices,.seg{margin:0 0 12px}.choices button{font-size:13px}.plan{display:flex;gap:6px;flex-wrap:wrap;font-size:13px}.gridform{padding-inline:14px}.picklesson{flex-wrap:wrap}.settings{padding:14px}.title{padding:16px 0}.title p{display:none}.cardhead{gap:6px}.senders tr{grid-template-columns:repeat(3,minmax(0,1fr))}}

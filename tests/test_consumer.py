@@ -54,3 +54,23 @@ def test_online_window_coalesces_late_requests_and_skips_whole_steps():
         assert not stream.busy and not stream.queued
     finally:
         worker.close()
+
+
+def test_late_updates_keep_the_original_deadlines():
+    stream = reader(260)
+    worker = Consumer([stream], 0, 50, window_samples=100)
+    try:
+        # After serving endpoint 140 the next deadline is 150, not 190.
+        stream.count = 140
+        worker.submit(stream)
+        for _ in range(1000):
+            if np.isfinite(stream.data["processing_end"][139]):
+                break
+            threading.Event().wait(.001)
+        assert stream.next_end == 150
+        stream.count = 210
+        worker.submit(stream)
+        worker.drain([stream], threading.Event())
+        assert stream.skipped == 1 and stream.next_end == 250
+    finally:
+        worker.close()

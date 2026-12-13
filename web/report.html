@@ -1,57 +1,100 @@
 <!doctype html>
-<html lang="en-US">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
-<title>LSL performance report</title>
-<style>/*THEME*//*SHEETCSS*/</style></head>
-<body>
-<div class="sheetbuttons"><button onclick="document.body.classList.remove('brief');plots()">Back to details</button><button onclick="print()">Print / Save PDF</button></div>
+<title>LSL Bench · Test results</title>
+<style>/*SHEETCSS*//*THEME*/</style>
+</head>
+<body class="brief">
+<div class="sheetbuttons"><button id="onepage" onclick="window.print()">Print one page / Save PDF</button></div>
 <!--SHEET-->
 <main>
-<header>
-<div class="row"><strong class="logo"><svg width="30" height="30" viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#6248ec"/><path d="M7 21h5l3-10 5 19 4-23 4 19 2-5h3" stroke="white" fill="none" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg> LSL Bench</strong><span id="stamp"></span></div>
-<div class="row"><h1 id="title"></h1><div class="row"><button id="onepage" onclick="document.body.classList.add('brief');window.scrollTo(0,0)">One-page summary</button><button id="print" onclick="window.print()">Print view</button></div></div>
-<div id="overview"></div>
-</header>
-<section id="atGlance" hidden></section>
-<details id="technical"><summary>Measurements, comparison and signal plots</summary>
-<section id="range" hidden></section>
-<details id="implementation"><summary>01 &nbsp; LSL implementation · basic Python example</summary>
-<p id="implementationtext"></p>
-<p>This independent example sends a single value and a send timestamp on the same host. It checks the connection and the timing convention. Run it with pylsl installed.</p>
-<pre><code>from uuid import uuid4
-import pylsl as lsl
-
-uid = uuid4().hex
-info = lsl.StreamInfo("Probe", "Test", 2, 500, "double64", uid)
-out = lsl.StreamOutlet(info)
-match = lsl.resolve_byprop("source_id", uid, timeout=3)
-if not match:
-    raise TimeoutError("Probe unavailable")
-inlet = lsl.StreamInlet(match[0], processing_flags=0, recover=False)
-try:
-    inlet.open_stream(timeout=3)
-    if not out.wait_for_consumers(2):
-        raise TimeoutError("Receiver unavailable")
-    acquired = lsl.local_clock()
-    out.push_chunk([[1.0, lsl.local_clock()]], timestamp=[acquired])
-    rows, times = inlet.pull_chunk(timeout=1, max_samples=1)
-    read = lsl.local_clock()
-    if not times:
-        raise TimeoutError("No data")
-    print("Push to read (ms)", 1000 * (read - rows[0][1]))
-    print("Sample age (ms)", 1000 * (read - times[0]))
-finally:
-    inlet.close_stream()
-    del out</code></pre>
+<details id="definitions"><summary>How to read the timing diagram</summary><!--TIMING--></details>
+<details id="technical"><summary>What we tested and how we tried to fix it</summary>
+  <div id="setup"></div>
+  <div class="row"><label>Test run<select id="round"></select></label><label>Signal<select id="stream"></select></label></div>
+  <div id="comparison"></div>
+  <div id="measurements"></div>
+  <details id="signal"><summary>Signal and delay plots</summary>
+    <div class="row"><select id="phase" aria-label="Which recording to plot"></select><div>
+      <button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button>
+      <input type="range" min="0" max="100" step="1" value="0" id="pan" aria-label="Move through window"><button id="reset">Reset</button></div></div>
+    <p id="detail"></p><div id="plots"></div>
+  </details>
+  <details><summary>Technical notes for this run</summary><div id="notes"></div></details>
 </details>
-<section id="protocol"><h2>02 &nbsp; Tests performed</h2><div id="setup"></div></section>
-<section id="matrix" hidden></section>
-<div class="row pick"><h2 id="heading"></h2><select aria-label="Trial" id="round"></select></div>
-<section id="comparison" hidden></section>
-<div id="body"></div>
-<footer><details id="method"><summary>Measurement methods and pass criteria</summary><div id="methodtext"></div></details>
-<details id="solutions"><summary>04 &nbsp; Possible solutions · LSL functions and trade-offs</summary><div id="tips"></div></details></footer></details>
+<details id="implementation"><summary>How it works in LSL · Python examples</summary>
+  <p>These short examples illustrate the measurements and possible changes. The test-specific section above lists what actually ran.</p>
+  <details><summary>Send a chunk and wait for a receiver at startup</summary>
+    <p>Give each row an acquisition time. The final column records the time just before sending. This example uses a shared local clock.</p>
+    <pre>import pylsl as lsl
+from uuid import uuid4
+
+info = lsl.StreamInfo("Demo", "EEG", 2, 500, "double64", uuid4().hex)
+outlet = lsl.StreamOutlet(info)
+if not outlet.wait_for_consumers(10):
+    raise TimeoutError("Start a receiver first")
+
+# Two simulated samples, acquired 2 ms apart
+t = lsl.local_clock()
+sent = lsl.local_clock()
+outlet.push_chunk([[0.1, sent], [0.2, sent]], timestamp=[t - 0.002, t])</pre>
+  </details>
+  <details><summary>Read without waiting and measure delivery</summary>
+    <p>Start this receiver after creating the sender. A timeout is the longest a read may wait to collect more samples. Zero returns the available data immediately.</p>
+    <pre>import pylsl as lsl
+streams = lsl.resolve_byprop("name", "Demo", timeout=5)
+if len(streams) != 1:
+    raise RuntimeError("Expected one Demo stream")
+inlet = lsl.StreamInlet(streams[0], processing_flags=0, recover=False)
+inlet.open_stream(timeout=3)
+# Repeat in the reader loop
+rows, stamps = inlet.pull_chunk(timeout=0, max_samples=512)
+read = lsl.local_clock()
+if stamps:
+    delivery_ms = (read - rows[-1][-1]) * 1000
+    time_to_read_ms = (read - stamps[-1]) * 1000
+    pending = inlet.samples_available()</pre>
+  </details>
+  <details><summary>Update a window without stopping the reader</summary>
+    <p>One second of a 500 Hz signal holds 500 rows. Each set of 25 new rows schedules another calculation. Send jobs to a separate worker. A worker that cannot keep up should count skipped updates.</p>
+    <pre>from collections import deque
+history = deque(maxlen=500)  # initialize once
+seen = 0
+
+# For each incoming chunk
+for row, stamp in zip(rows, stamps):
+    history.append(row[:-1])  # omit the demo send time
+    seen += 1
+    if seen &gt;= 500 and (seen - 500) % 25 == 0:
+        submit_to_worker(list(history), stamp)
+
+# In the worker, after processing the window
+result_ms = (lsl.local_clock() - newest_stamp) * 1000</pre>
+  </details>
+  <details><summary>Measure drift and compare signals on different clocks</summary>
+    <p>Use a continuous sample counter and acquisition times for drift. For live streams, add the LSL offset to each time once. Refresh the estimate over long runs. Match the same physical pulse across devices.</p>
+    <pre>expected_s = (last_index - first_index) / nominal_hz
+drift_ms = (expected_s - (last_stamp - first_stamp)) * 1000
+
+a = pulse_a + inlet_a.time_correction()
+b = pulse_b + inlet_b.time_correction()
+gap_ms = abs(a - b) * 1000</pre>
+    <p>Offset correction aligns clocks. A device sampling too slowly still needs calibration or resampling on a copy. At 50 Hz, events between samples are uncertain by up to 20 ms.</p>
+  </details>
+  <details><summary>Test smoother time stamps or reconnection</summary>
+    <p>Use a separate inlet for regular synthetic data with noisy time stamps. Compare against the raw recording. Smoothing can take time to settle.</p>
+    <pre>flags = lsl.proc_dejitter | lsl.proc_monotonize
+smooth = lsl.StreamInlet(info, processing_flags=flags, recover=False)
+
+# For live sources that publish a stable source ID
+live = lsl.StreamInlet(resolved_info, recover=True)
+# Close each active inlet when finished
+live.close_stream()</pre>
+    <p>Reconnection can resume a stream. It cannot retrieve missing samples. Mark gaps and rebuild a complete window. Calling flush() discards the queued data.</p>
+  </details>
+</details>
 </main>
 <script type="application/json" id="data">/*DATA*/</script>
 <script>/*LOGIC*/

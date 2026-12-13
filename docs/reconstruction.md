@@ -1,29 +1,33 @@
 # Guided simulations
 
-Choose a question under **Guided simulation**, click **Load example**, then **Start test**. Leave **Automatically retry failed settings** checked to measure a second pass. With live sources, keep them transmitting through both passes.
+Choose a question under **More settings → Simulate a problem**, click **Load example**, then **Start test**. Leave **Try a fix automatically if a test fails** checked to measure a second pass. With live sources, keep them transmitting through both passes.
 
 ## Start with a window
 
-Choose **Process a sliding window**. A 500 Hz stream delivers 500 samples per channel in one second. Every 25 new samples, the worker takes the latest 500 and runs one job. This is a minimum step. The arrival of several samples together can shift the actual update.
+Choose **Process a sliding window**. A 500 Hz stream delivers 500 samples per channel in one second. Every 25 new samples, the worker takes the latest 500 and runs one job. The schedule stays anchored to the first full window. If two updates become due while the worker is busy, the worker takes the newest window and counts the skipped update.
 
 | Control | What to enter |
 | --- | --- |
 | Window (seconds) | How far the algorithm looks back. Try 1. |
-| New chunk every (ms) | How much fresh data is needed for an update. Try 50. |
+| Update every (ms) | How much fresh data is needed for an update. Try 50. |
 | Time per update (ms) | How long one algorithm call usually takes. Try 10, then 120. |
 
 The window can span many LSL pushes and reads. The worker computes a mean on real received rows and waits for the specified elapsed time. All sources share one worker. This measures timing pressure. A CPU-intensive algorithm, disk writes and driver contention need their own validation.
 
-Choose **Process every chunk in order** when every block must finish. Choose **Receive only** to measure delivery independently. Leave transport settings under **Advanced settings** unchanged for the first run.
+Choose **Process every chunk in order** when every block must finish. Choose **Receive only** to measure delivery independently. Leave transport settings under **More settings** unchanged for the first run.
 
 ## Read the map
 
-- **Direct** means every baseline repeat passed.
-- **Recovered** means the baseline failed and every repeat passed with the reported changes.
-- **Outside** means the last tested configuration missed a requirement. With retries off, only the baseline was measured.
-- **Review** means that the evidence is incomplete. Check the connection, trial duration and reference signals.
+- **Passed** means every baseline repeat passed.
+- **Passed after changes** means the baseline failed and every repeat passed with the reported changes.
+- **Failed** means the last tested configuration missed a requirement. With retries off, only the baseline was measured.
+- **Not verified** means that the evidence is incomplete. Check the connection, trial duration and reference signals.
 
-The two bars show the same measurement before and after the change. The dotted marker is its limit. Each pair has its own scale. Select **Measurements and limits** in the summary to look up numbers. In a detailed report, expand **Measurements, comparison and signal plots** to inspect a trial, the methods and workload. Use peak deadlines where one late result matters.
+Each map compares the tested rates and channel counts at one processing time. A bar chart shows a sweep of one variable against its target. The **First run** and **Retry** columns use the worst repeat for each measurement. The timing diagram explains the words used in the report. Expand **What we tested and how we tried to fix it** to compare recordings and plot signals. The code examples are in a separate section.
+
+Try `20:25:1` in **Time per update** to test six costs at 1 ms intervals. For JSON, use `sweep.processing_ms` for a list of costs or `processing.delay_ms` for one value. A list takes precedence. The same cost applies to each sender on that run. Repeats and retries preserve the selected cost. A range is a set of separate tests. It does not randomly vary the cost within a run.
+
+The first failure only narrows the region to investigate. Repeat borderline tests longer. If a higher value passes after a lower failure, repeat the whole region before choosing an operating point. A retry that barely passes can reflect normal scheduling variation.
 
 ## Choose a question
 

@@ -126,6 +126,13 @@ class Handler(BaseHTTPRequestHandler):
         path = target.path
         ctrl = self.server.ctrl
         asset = path[1:] if path != "/" else "index.html"
+        if asset == "index.html":
+            web = BASE / "web"
+            page = (web / asset).read_text(encoding="utf-8")
+            timing = (web / "timing.html").read_text(encoding="utf-8")
+            return self.reply(page.replace("<!--TIMING-->", timing).encode(), "text/html")
+        if path == "/api/defaults":
+            return self.reply(read_config())
         if asset in ASSETS:
             return self.reply((BASE / "web" / asset).read_bytes(), ASSETS[asset])
         if path == "/api/lessons":
