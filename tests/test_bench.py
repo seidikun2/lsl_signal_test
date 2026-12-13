@@ -96,3 +96,32 @@ def test_service_serializes_trials_and_releases_worker(tmp_path):
     assert ctrl.snapshot()["status"] == "cancelled"
     assert ctrl.reports()[0]["id"] == job["id"]
     assert (Path(tmp_path) / job["id"] / "report.html").is_file()
+
+
+@pytest.mark.parametrize("at_poll", [True, False])
+def test_windows_pipe_close_is_a_terminal_event_at_poll_or_receive(at_poll):
+    from bench import _read_worker
+
+    class Closed:
+        def poll(self, timeout):
+            if at_poll:
+                error = OSError("The pipe has been ended")
+                error.winerror = 109
+                raise error
+            return True
+
+        def recv(self):
+            raise EOFError
+
+    assert _read_worker(Closed(), .1) == ("closed", None)
+
+
+def test_pipe_does_not_swallow_unrelated_os_errors():
+    from bench import _read_worker
+
+    class Broken:
+        def poll(self, timeout):
+            raise PermissionError("Test failure")
+
+    with pytest.raises(PermissionError):
+        _read_worker(Broken(), .1)

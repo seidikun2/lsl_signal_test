@@ -45,6 +45,21 @@ def failure(message):
     return dict(status="fail", error=message, streams=[], sync={"status": "na", "max_ms": None})
 
 
+def _read_worker(pipe, timeout):
+    """Distinguish a quiet pipe from the worker closing its write handle."""
+    try:
+        if pipe.poll(timeout):
+            return pipe.recv()
+    except (EOFError, BrokenPipeError):
+        return "closed", None
+    except OSError as exc:
+        # Windows PeekNamedPipe can report ERROR_BROKEN_PIPE on poll itself.
+        if getattr(exc, "winerror", None) != 109:
+            raise
+        return "closed", None
+    return "waiting", None
+
+
 def run_case(cfg, specs, cancel, progress):
     ctx = mp.get_context("spawn")
     read, write = ctx.Pipe(duplex=False)
@@ -57,6 +72,7 @@ def run_case(cfg, specs, cancel, progress):
     deadline = time.monotonic() + 60 + cfg["duration"] + max(s["offset_s"] for s in specs)
     result = failure("The acquisition process ended without returning data.")
     forced = False
+    terminal = False
     try:
         while True:
             if cancel.is_set():
@@ -67,29 +83,33 @@ def run_case(cfg, specs, cancel, progress):
                 stop.set()
                 result = failure("Acquisition or analysis timed out.")
                 break
-            if read.poll(.1):
-                try:
-                    kind, data = read.recv()
-                except EOFError:
+            kind, data = _read_worker(read, .1)
+            if kind == "progress":
+                progress(*data)
+                continue
+            if kind == "waiting":
+                if child.is_alive():
+                    continue
+                # A final send and process exit can race a poll timeout.
+                kind, data = _read_worker(read, 0)
+                if kind == "waiting":
                     break
                 if kind == "progress":
                     progress(*data)
                     continue
+            terminal = True
+            if kind != "closed":
                 result = failure(data) if kind == "error" else data
-                break
-            if not child.is_alive():
-                break
+            break
     finally:
         stop.set()
         # A cancellation may race the last (large) metrics message. Drain it
         # while the worker is closing, so send() never waits on a full pipe.
         until = time.monotonic() + 3
-        while child.is_alive() and time.monotonic() < until:
-            if read.poll(.05):
-                try:
-                    read.recv()
-                except EOFError:
-                    break
+        # No more messages follow a terminal result. Poll only on early exit.
+        while not terminal and child.is_alive() and time.monotonic() < until:
+            kind, _ = _read_worker(read, .05)
+            terminal = kind not in ("waiting", "progress")
         child.join(timeout=max(0, until - time.monotonic()))
         read.close()
         if child.is_alive():
