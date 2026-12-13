@@ -127,3 +127,39 @@ def test_reject_incompatible_metadata_without_fallback(monkeypatch):
     wrong = spec("device", 127.5, 2, source_id="other")
     with pytest.raises(RuntimeError, match="not found"):
         reception.capture([wrong], 1, False, threading.Event(), quiet)
+
+
+@pytest.mark.parametrize("window", [0, 100])
+def test_processing_with_real_sockets_and_cleanup(window):
+    token = uuid.uuid4().hex
+    policy = dict(delay_ms=1, block_samples=10, window_samples=window,
+                  pull_max_samples=128, pull_timeout_ms=10)
+    data, = reception.capture([spec(token, rate=500, channels=64, push_samples=2)],
+                              .5, True, threading.Event(), quiet, policy)
+    assert len(data["timestamps"]) == 250
+    finish = data["processing_end"]
+    valid = np.isfinite(finish)
+    if window:
+        assert 0 < valid.sum() <= 16
+        assert np.flatnonzero(valid)[0] >= window - 1
+    else:
+        assert valid.all()
+    assert np.all(finish[valid] >= data["processing_start"][valid])
+    assert np.all(data["processing_start"][valid] >= data["received"][valid])
+    assert not any(t.name == "signal-consumer" for t in threading.enumerate())
+    assert_released(token)
+
+
+def test_cancellation_interrupts_consumer():
+    token = uuid.uuid4().hex
+    stop = threading.Event()
+
+    def cancel(fraction, message):
+        if fraction > 0:
+            stop.set()
+
+    with pytest.raises(InterruptedError):
+        reception.capture([spec(token, rate=500)], 2, True, stop, cancel,
+                          dict(delay_ms=1000, block_samples=1))
+    assert not any(t.name == "signal-consumer" for t in threading.enumerate())
+    assert_released(token)

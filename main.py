@@ -209,6 +209,8 @@ def main():
                        help="Combine completed results folders into a printable summary")
     modes.add_argument("--run", action="store_true", help="Run the configuration without a browser")
     modes.add_argument("--list-streams", action="store_true", help="List fixed-rate numeric LSL streams")
+    modes.add_argument("--timed-broadcast", action="store_true",
+                       help="Publish a LAN probe with send timestamps for Live LSL")
     modes.add_argument("--broadcast", action="store_true", help="Broadcast simulated signals to another computer on the LAN")
     parser.add_argument("--config", type=Path, default=BASE / "config.json")
     parser.add_argument("--port", type=int, default=0, help="Local HTTP port (0 selects an available port)")
@@ -230,9 +232,9 @@ def main():
             print(target / "summary.html")
             return 0
         cfg = read_config(args.config)
-        if args.broadcast:
+        if args.broadcast or args.timed_broadcast:
             from lan import broadcast
-            broadcast(cfg)
+            broadcast(cfg, timed=args.timed_broadcast)
             return 0
         if not args.run:
             serve(cfg, args.out or base / "results", args.port, not args.no_browser)

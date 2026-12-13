@@ -9,10 +9,16 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
 import numpy as np
-from pylsl import StreamInlet, cf_string, local_clock, resolve_streams
+from pylsl import StreamInlet, cf_double64, cf_string, local_clock, resolve_streams
 from pylsl.util import LostError, TimeoutError as LSLTimeout
 
 import transmission
+from consumer import Consumer
+
+
+def _timed(info):
+    return (info.source_id().startswith(transmission.TIMED_PROTOCOL + "-")
+            and info.channel_format() == cf_double64 and info.channel_count() > 1)
 
 
 def _numeric(info):
@@ -22,7 +28,7 @@ def _numeric(info):
 def discover(timeout=1.0):
     """List regular numeric streams without opening any inlets."""
     return [
-        dict(name=info.name(), kind=info.type(), channels=info.channel_count(),
+        dict(name=info.name(), kind=info.type(), channels=info.channel_count() - int(_timed(info)), timed=_timed(info),
              rate=info.nominal_srate(), source_id=info.source_id(), uid=info.uid())
         for info in resolve_streams(wait_time=timeout) if _numeric(info)
     ]
@@ -50,7 +56,7 @@ def _select(infos, specs, identities):
         info = matches[0]
         if not _numeric(info):
             raise ValueError(f"Stream '{name}' must be numeric and have a fixed sampling rate.")
-        count = spec["channels"] + (2 if identities else 0)
+        count = spec["channels"] + (2 if identities else int(_timed(info)))
         if info.channel_count() != count or not math.isclose(info.nominal_srate(), spec["rate"]):
             raise ValueError(
                 f"Configuration mismatch for '{name}'. The source reports "
@@ -81,6 +87,8 @@ class _Reader:
     def __init__(self, spec, info, duration, simulated):
         self.spec = spec
         self.simulated = simulated
+        self.timed = not simulated and _timed(info)
+        self.push_samples = transmission.push_size(spec) if simulated else None
         self.inlet = StreamInlet(
             info, max_buflen=max(1, math.ceil(2 / spec["rate"])),
             recover=False, processing_flags=0, as_numpy=True,
@@ -98,7 +106,9 @@ class _Reader:
         }
         if simulated:
             self.data["index"] = np.empty(capacity)  # Keep malformed values detectable.
+        if simulated or self.timed:
             self.data["pushed"] = np.empty(capacity)
+        self.timeout = 0.0
         self.chunk = min(4096, max(1, 131072 // info.channel_count()))
 
     def close(self):
@@ -110,6 +120,11 @@ class _Reader:
     def open(self):
         try:
             self.inlet.open_stream(timeout=2.0)
+            if self.timed:
+                info = self.inlet.info(timeout=2.0)
+                if info.desc().child_value("bench_protocol") != transmission.TIMED_PROTOCOL:
+                    raise RuntimeError("The timed sender did not confirm the expected protocol.")
+                self.push_samples = int(info.desc().child_value("push_samples"))
             if not self.simulated:
                 self.offset = self.inlet.time_correction(timeout=2.5)
         except (LSLTimeout, LostError) as exc:
@@ -121,7 +136,7 @@ class _Reader:
         try:
             if refresh:
                 self.offset = self.inlet.time_correction(timeout=0.01)
-            samples, stamps = self.inlet.pull_chunk(timeout=0, max_samples=self.chunk)
+            samples, stamps = self.inlet.pull_chunk(timeout=self.timeout, max_samples=self.chunk)
             now = local_clock()
         except (LostError, LSLTimeout) as exc:
             raise RuntimeError(f"Lost connection to '{self.spec['name']}'.") from exc
@@ -139,15 +154,20 @@ class _Reader:
         data["correction"][rows] = self.offset
         if self.simulated:
             data["index"][rows] = samples[:, -2]
+        if self.simulated or self.timed:
             data["pushed"][rows] = samples[:, -1]
-            samples = samples[:, :-2]
+            samples = samples[:, :-2] if self.simulated else samples[:, :-1]
         data["values"][rows] = samples
         self.count = end
         return len(stamps) == self.chunk
 
     def result(self, start, duration):
         arrays = {key: values[:self.count] for key, values in self.data.items()}
-        return dict(self.spec, **arrays, start=start, duration=duration)
+        return {**self.spec, **arrays, "pull_max_samples": self.chunk,
+                "skipped": getattr(self, "skipped", 0), "window_samples": getattr(self, "window", 0),
+                "update_pending": getattr(self, "queued", False) or getattr(self, "busy", False), "start": start, "duration": duration,
+                "push_samples": self.push_samples, "timed": self.timed,
+                "rejected": getattr(self, "rejected", 0)}
 
 
 def _publish(outlet, spec, start, duration, cancel):
@@ -161,7 +181,7 @@ def _publish(outlet, spec, start, duration, cancel):
         raise RuntimeError(f"Failed to transmit '{spec['name']}'.") from exc
 
 
-def _collect(readers, senders, start, end, stop, progress):
+def _collect(readers, senders, start, end, stop, progress, consumer):
     refresh_at = start + 1
     report_at = start
     while True:
@@ -174,7 +194,13 @@ def _collect(readers, senders, start, end, stop, progress):
             refresh_at = now + 1
         backlog = False
         for reader in readers:
+            _check(stop)
+            if reader.simulated and reader.count >= reader.expected:
+                continue
+            before = reader.count
             backlog |= reader.pull(refresh)
+            if consumer and reader.count != before:
+                consumer.submit(reader, final=reader.simulated and reader.count >= reader.expected)
         if now >= report_at:
             count = sum(reader.count for reader in readers)
             progress(min(1.0, (now - start) / (end - start)), f"{count} samples received")
@@ -189,17 +215,21 @@ def _collect(readers, senders, start, end, stop, progress):
                     return
             if now > end + 3:
                 raise RuntimeError("Senders could not keep up with the requested load.")
-        if not backlog:
+        if not backlog and (not readers[0].timeout or
+                            all(r.simulated and r.count >= r.expected for r in readers)):
             time.sleep(0.0005)
 
 
-def capture(specs, duration, simulated, stop, progress):
+def capture(specs, duration, simulated, stop, progress, processing=None):
     """Capture one case. A real outlet is never started, modified or stopped here."""
     _check(stop)
     if not specs:
         raise ValueError("Select at least one stream.")
     progress(0, "Searching for LSL streams...")
     with ExitStack() as cleanup:
+        policy = dict(processing or {})
+        timeout = policy.pop("pull_timeout_ms", 0) / 1000
+        pull_size = policy.pop("pull_max_samples", 0)
         identities = []
         outlets = []
         cleanup.callback(outlets.clear)  # Release pylsl's native outlet handles last.
@@ -214,6 +244,9 @@ def capture(specs, duration, simulated, stop, progress):
         for spec, info in zip(specs, infos):
             reader = _Reader(spec, info, duration, simulated)
             cleanup.callback(reader.close)
+            reader.timeout = timeout
+            if pull_size:
+                reader.chunk = pull_size
             readers.append(reader)
         pool = cleanup.enter_context(ThreadPoolExecutor(max_workers=len(specs)))
         list(pool.map(_Reader.open, readers))
@@ -226,13 +259,20 @@ def capture(specs, duration, simulated, stop, progress):
                 reader.inlet.flush()  # Exclude samples queued during clock setup only.
         cancel = threading.Event()
         cleanup.callback(cancel.set)  # Stop producer threads before joining the pool.
+        consumer = None
+        if policy.get("delay_ms") or policy.get("window_samples"):
+            consumer = Consumer(readers, **policy)
+            cleanup.callback(consumer.close)
         start = local_clock() + (0.05 if simulated else 0.0)
         starts = [start + (s.get("offset_s", 0) if simulated else 0) for s in specs]
         senders = [
             pool.submit(_publish, outlet, spec, when, duration, cancel)
             for outlet, spec, when in zip(outlets, specs, starts)
         ]
-        _collect(readers, senders, start, max(starts) + duration, stop, progress)
+        _collect(readers, senders, start, max(starts) + duration, stop, progress, consumer)
+        if consumer:
+            progress(1, "Finishing consumer queue")
+            consumer.drain(readers, stop)
         result = [reader.result(when, duration) for reader, when in zip(readers, starts)]
         for stream, sender in zip(result, senders):
             stream["sent"] = sender.result()

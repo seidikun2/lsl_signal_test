@@ -35,3 +35,14 @@ details{margin-top:12px;padding:16px 21px}summary{cursor:pointer;font-weight:610
   .scroll{overflow:visible}table{font-size:10px;margin-top:6px;white-space:normal;overflow-wrap:anywhere}th,td,td .pill{font-size:9px;padding:2.3px 3px}tr,.grid,.plot,details{break-inside:avoid}
   #matrix button{padding:4px;font-size:10px}.plot{margin-top:6px}.plot svg{height:76px;margin-top:0}.problem{padding:4px}
 }
+.steps{display:grid;grid-template-columns:repeat(4,1fr);margin-top:14px;gap:14px;font-size:13px;line-height:1.55}
+.steps b,.steps small,.timeline small{display:block}
+.steps b{color:#5d48ca}
+.timeline small{font-size:11px;margin-top:3px;color:inherit}
+.timeline p+h3{margin-top:18px}
+.interpret{background:#f3f1fe;color:#42367e;padding:11px 13px;border-radius:8px;font-size:13px;margin-top:14px;line-height:1.5}
+.interpret b{display:block}
+.caution{background:#fff4d9;color:#895610}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5fa;padding:14px 18px;font:12px/1.5 monospace;border-radius:8px}
+@media(max-width:780px){.steps{grid-template-columns:1fr 1fr}.steps div{overflow-wrap:anywhere}}
+@media print{.steps{margin-top:5px;grid-template-columns:repeat(4,1fr)}.steps,.timeline small,.interpret{font-size:9px}.interpret{padding:5px;margin-top:6px;break-inside:avoid}.timeline p+h3{margin-top:8px}pre{font-size:9px;margin:6px 0;padding:5px}h3{break-after:avoid}.scroll{break-inside:avoid}}

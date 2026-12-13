@@ -15,6 +15,16 @@ The terminal lists each stream's name, channel count, sampling rate and source I
 
 To customize the signals, append `--config profile.json` to the command. Copy the `config.json` file from a saved simulation to `profile.json` and edit the `senders` list. Each sender uses its configured channels, nominal rate, start offset and frequency error in ppm. The broadcast runs continuously regardless of the original duration or repeat count.
 
+### Measure send-to-read delay
+
+Use `--timed-broadcast` in place of `--broadcast` on A. For one 64-channel, 500 Hz source, run the following from the repository. In an executable package use `./LSL-Bench --timed-broadcast --config profiles/auto.json` or the corresponding Windows executable.
+
+```sh
+sh start.sh --timed-broadcast --config examples/processing/auto.json
+```
+
+The broadcast reads `senders` and `push_samples`. It ignores the local sweep grid. The probe adds one double-precision submission timestamp to the signal, uses a dedicated ID prefix and confirms the protocol in stream metadata. LSL Bench hides that extra field and labels the source **Timed probe**. Other applications see one more channel, so keep probe names distinct from production signal names.
+
 ## 2. Capture on computer B
 
 1. Wait until all senders have started. Launch the application on computer B.
@@ -30,4 +40,6 @@ Finish recording on B. In the terminal on A, press **Ctrl+C** and wait for **LSL
 
 Sample age is the time of the receiver read minus the acquisition timestamp adjusted to the receiver's clock using LSL. It includes the sender's wait to assemble a chunk, transport, queuing and the read itself. Accuracy depends on the estimated clock offset.
 
-Remote broadcasts contain only 32-bit floating-point signal channels. The receiver has no exact send time, sequence counter or reference signal for verifying reconstruction. Use the single-computer simulation to check those measurements. Physical synchronization across devices remains inconclusive without a common pulse recorded by each device.
+An ordinary broadcast sends only 32-bit signal channels. Its exact send time is unavailable. A timed broadcast uses 64-bit rows. Transit is receiver read time minus the send time mapped with the LSL offset. It includes both endpoint queues, scheduling, library work, network transport and any blocking read. Residual clock offset and asymmetric links can bias the estimate. Start with a zero pull timeout and processing off. Repeat using the intended timeout, block size and workload.
+
+Neither LAN profile supplies a verified sequence counter or reference for reconstruction. Use the single-computer simulation to check those measurements. Physical synchronization across devices remains inconclusive without a common pulse recorded by each device.

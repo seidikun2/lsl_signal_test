@@ -207,3 +207,82 @@ def test_received_payload_order_is_part_of_reconstruction():
     assert row["max_error"] == 0 and row["missing"] == 0
     assert row["reconstructed"] is False
     assert row["status"] == "fail"
+
+
+def test_consumer_backlog_is_not_oscillator_drift_or_transport():
+    s = capture(rate=500, duration=1)
+    s["processing_start"] = s["received"] + s["index"] * .001
+    s["processing_end"] = s["processing_start"] + .003
+    row, = trial(s)["streams"]
+    assert row["drift_ms"] == row["drift_ppm"] == 0
+    assert row["latency_ms"] == pytest.approx(2)
+    assert row["queue_growth_ms"] == pytest.approx(450)
+    assert row["processing_ms"] == pytest.approx(3)
+    assert row["result_max_ms"] == pytest.approx(508)
+    assert row["status"] == "fail" and row["unfinished"] == 0
+    assert row["pending_at_end"] > 0 and row["result_over"] > 400
+    assert row["series"]["result_age"][-1] == pytest.approx(508)
+
+
+def test_unfinished_queue_must_fail_even_if_completed_results_meet_budget():
+    s = capture()
+    s["processing_start"] = s["received"].copy()
+    s["processing_end"] = s["received"] + .001
+    s["processing_end"][-2:] = np.nan
+    s["rejected"] = 1
+    row, = trial(s)["streams"]
+    assert row["status"] == "fail" and row["unfinished"] == 2 and row["rejected"] == 1
+    assert row["result_ms"] == pytest.approx(7)
+    assert row["series"]["queue"][-1] is None
+
+
+def test_timed_live_corrects_both_clock_stamps_and_ordinary_live_hides_transit():
+    s = capture()
+    s["received"] += .25
+    s["correction"][:] = .25
+    ordinary, = trial(s, simulated=False)["streams"]
+    assert ordinary["latency_ms"] is None
+    s["timed"] = True
+    row, = trial(s, simulated=False)["streams"]
+    assert row["age_ms"] == pytest.approx(6)
+    assert row["latency_ms"] == pytest.approx(2)
+    assert row["sender_wait_ms"] == pytest.approx(4)
+    assert row["reconstructed"] is None
+
+
+def test_peak_deadline_checks_a_single_late_row():
+    s = capture()
+    s["received"][-1] += .02
+    row, = trial(s)["streams"]
+    assert row["status"] == "pass" and row["age_over"] == row["latency_over"] == 1
+    row, = analyze([s], True, LIMITS, strict_timing=True)["streams"]
+    assert row["status"] == "fail"
+    assert row["first_violation_s"] == pytest.approx(3.999)
+
+
+def test_newest_sample_is_younger_than_the_whole_read():
+    s = capture(500, duration=1)
+    s["received"] = np.repeat(s["received"][49::50], 50)
+    row, = trial(s)["streams"]
+    assert row["read_count"] == 10 and row["read_size"] == 50
+    assert row["newest_age_ms"] == pytest.approx(6)
+    assert row["age_ms"] > 90 and row["latency_ms"] > 90
+    assert row["drift_ms"] == 0
+
+
+def test_online_uses_only_window_endpoints_and_counts_skips_separately():
+    s = capture()
+    s.update(window_samples=500, skipped=6, update_pending=False)
+    s["processing_start"] = np.full(len(s["received"]), np.nan)
+    s["processing_start"][499::100] = s["received"][499::100] + .002
+    s["processing_end"] = s["processing_start"] + .01
+    row, = trial(s)["streams"]
+    assert row["result_ms"] == pytest.approx(18)
+    assert row["update_period_ms"] == pytest.approx(100)
+    assert row["status"] == "fail" and row["skipped"] == 6 and row["missing"] == 0
+    assert row["updates"] == len(row["series"]["work_time"]) == 36
+    assert row["unfinished"] is None
+    s["skipped"] = 0
+    assert trial(s)["status"] == "pass"
+    s["processing_start"][:] = np.nan
+    assert trial(s)["status"] == "unknown"

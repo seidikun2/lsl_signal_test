@@ -29,6 +29,10 @@ def test_default_profile():
     {"mode": "real", "real": [dict(name="B", rate=10, channels=1, trigger=2)]},
     {"test": "stress", "sweep": dict(channels=[2048], rates=[100000])},
     {"test": "stress", "sweep": dict(channels=[1.5], rates=[500])},
+    {"push_samples": -1}, {"strict_timing": 1}, {"processing": []},
+    {"processing": {"delay_ms": -1}}, {"processing": {"block_samples": 1.5}},
+    {"processing": {"pull_max_samples": 4097}}, {"processing": {"pull_timeout_ms": 251}},
+    {"processing": {"window_samples": -5}},
     {"duration": 3600}, {"limits": {}},
 ])
 def test_bad_profiles_rejected_before_launch(changes):

@@ -88,7 +88,7 @@ async function discover(){
   try{
     const list=await api('discover');
     if(!modal.open||prev!==$('#error'))return;
-    dialog('Network senders',list.length?list.map((s,i)=>`<div class="item"><div><strong>${esc(s.name)}</strong><small>${number(s.channels)} ${s.channels===1?"channel":"channels"} · ${number(s.rate)} Hz · ${esc(s.source_id||'No ID')}</small></div><button class="accent compact" data-found="${i}">Select</button></div>`).join(''):'<p>No fixed-rate numeric streams found. Start the senders and check your network and firewall.</p>');
+    dialog('Network senders',list.length?list.map((s,i)=>`<div class="item"><div><strong>${esc(s.name)}</strong><small>${number(s.channels)} ${s.channels===1?"channel":"channels"} · ${number(s.rate)} Hz · ${s.timed?'Timed probe · ':''}${esc(s.source_id||'No ID')}</small></div><button class="accent compact" data-found="${i}">Select</button></div>`).join(''):'<p>No fixed-rate numeric streams found. Start the senders and check your network and firewall.</p>');
     modal.querySelectorAll('[data-found]').forEach(b=>b.onclick=()=>editor(-1,list[b.dataset.found]));
   }catch(e){prev.textContent=e.message}
 }
@@ -152,7 +152,7 @@ function preview(){
     ctx.lineWidth=1;
     line(left,y,right,y,'#e7eaf3');
     if(j)line(left,y-row/2,right,y-row/2,'#f1f3f8');
-    const rate=s.rate*(1+s.ppm/1e6), start=left+(right-left)*s.offset_s/span;
+    const rate=s.rate*(1+(s.ppm||0)/1e6), start=left+(right-left)*s.offset_s/span;
     if(start>right)return;
     const steps=Math.min(3000,Math.ceil(Math.min(cfg.duration,span-s.offset_s)*rate));
     ctx.beginPath();
@@ -214,14 +214,41 @@ function updateGrid(){
   try{
     const c=parseGrid($('#channels').value,true),r=parseGrid($('#rates').value,false);
     if(c.length*r.length*cfg.repeats>256)throw Error('Reduce the sweep to 256 trials or fewer.');
-    gridError='';cfg.sweep={channels:c,rates:r};
+    gridError='';cfg.sweep={...cfg.sweep,channels:c,rates:r};
     $('#senders').innerHTML=`<div class="cardhead"><h2>Load matrix <span class="count">${c.length*r.length}</span></h2><p class="hint">Values per second</p></div>
     <div class="tablewrap"><table><thead><tr><th>Channels</th>${r.map(v=>`<th style="text-align:center">${number(v)} Hz</th>`).join('')}</tr></thead>
     <tbody>${c.map(v=>`<tr><td>${v}</td>${r.map(f=>`<td class="gridtd">${number(v*f)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }catch(e){gridError=e.message; $('#senders').innerHTML=`<p class="empty">${esc(gridError)}</p>`}
   summary();
 }
+function loopInfo(){
+  const {delay_ms:delay,block_samples:block,window_samples:win}=cfg.processing;
+  const rate=stress()?Math.max(...cfg.sweep.rates)*(1+cfg.sweep.ppm/1e6):
+    senders().reduce((n,s)=>n+s.rate*(1+(s.ppm||0)/1e6),0);
+  const fraction=block?delay*rate/(1000*block):0;
+  const status=$('#loopStatus');
+  status.textContent=delay>0||win>0?number(Math.round(100*fraction))+'% nominal utilization':'Read only';
+  status.classList.toggle('warn',fraction>=1);
+  $('#loadHint').textContent=(mode()?'Set push size to 0 for automatic batches (~4 ms), or 1 to send each sample. ':'Use a timed LSL Bench broadcast for an estimate of send-to-read delay. ')+
+    'Zero timeout polls without waiting. '+(win>0?'Each job uses the newest '+win+' rows after at least one step. The test counts skipped updates. ':
+    delay>0?'One consumer processes each stream in separate blocks. Utilization uses the highest nominal input rate and excludes overhead. '+(fraction>=1?'Expect the queue to grow.':'Check result age against your deadline.'):
+    'Set a delay above 0 to run a consumer after each block. For example, try 3 ms per sample at 500 Hz.');
+}
+function configureLoop(){
+  $('#pushField').hidden=!mode();
+  $('#sweepField').hidden=!stress();
+  for(const [id,obj,key] of [['push',cfg,'push_samples'],['timeout',cfg.processing,'pull_timeout_ms'],['pullSize',cfg.processing,'pull_max_samples'],['windowSize',cfg.processing,'window_samples'],['block',cfg.processing,'block_samples'],['delay',cfg.processing,'delay_ms']]){
+    const field=$('#'+id);field.value=obj[key];
+    field.oninput=()=>{obj[key]=field.valueAsNumber;loopInfo()};
+  }
+  $('#sweepPpm').value=cfg.sweep.ppm;
+  $('#sweepPpm').oninput=e=>{cfg.sweep.ppm=e.target.valueAsNumber;loopInfo()};
+  $('#strict').checked=cfg.strict_timing;
+  $('#strict').onchange=e=>{cfg.strict_timing=e.target.checked;render()};
+  loopInfo();
+}
 function summary(){
+  loopInfo();
   const data=senders(), n=cfg.sweep.channels.length*cfg.sweep.rates.length;
   const total=data.reduce((sum,s)=>sum+s.channels*s.rate,0);
   const items=stress()?{'Combinations':n,'Trials':n*cfg.repeats,'Peak load':number(Math.max(...cfg.sweep.rates)*Math.max(...cfg.sweep.channels))+' val/s'}:
@@ -241,8 +268,10 @@ function render(){
   }
   $('#label').value=cfg.label||'';
   $('#label').oninput=e=>cfg.label=e.target.value;
-  const labels={drift_ppm:'Absolute drift (ppm)',drift_ms:'Peak drift (ms)',latency_ms:'Transport p95 (ms)',age_ms:'Sample age p95 (ms)',sync_ms:'Sync error (ms)'};
-  $('#limits').innerHTML=Object.entries(labels).filter(([k])=>!(k==='sync_ms'&&stress()||k==='latency_ms'&&!mode())).map(([k,label])=>`<label>${label}<input type="number" step="any" min="0" max="1000000" data-limit="${k}" value="${cfg.limits[k]}"></label>`).join('')+'<p class="hint">Limits are inclusive. Set them to your application requirements before testing.</p>';
+  configureLoop();
+  const grade=cfg.strict_timing?'max':'p95';
+  const labels={drift_ppm:'Absolute drift (ppm)',drift_ms:'Peak drift (ms)',latency_ms:'Transport '+grade+' (ms)',age_ms:'Read age '+grade+' (ms)',result_ms:'Result age '+grade+' (ms)',sync_ms:'Sync error (ms)'};
+  $('#limits').innerHTML=Object.entries(labels).filter(([k])=>!(k==='sync_ms'&&stress())).map(([k,label])=>`<label>${label}<input type="number" step="any" min="0" max="1000000" data-limit="${k}" value="${cfg.limits[k]}"></label>`).join('')+'<p class="hint">Limits are inclusive. Transport requires send times. Result age applies when processing is on.</p>';
   $('#limits').querySelectorAll('input').forEach(el=>el.oninput=()=>cfg.limits[el.dataset.limit]=Number.isNaN(el.valueAsNumber)?null:el.valueAsNumber);
   if(stress())renderGrid();else{renderPreview();renderSenders();summary()}
 }
@@ -339,6 +368,7 @@ $('#upload').onchange=async e=>{
 $('#guide').onclick=()=>dialog('Bench guide',`
   <h3>Simulated test</h3><p>The default setup runs 13 senders on this computer. The preview illustrates the planned signals. Compare sent and received values in the report. Use the pencil icon to inject drift in ppm. Expand EMG to edit individual sources.</p>
   <h3>Stress test</h3><p>Set the ranges and pass criteria. Start with short trials, then repeat longer tests at the loads you need. Capture time excludes setup and analysis.</p>
+  <h3>Delivery and processing</h3><p>Automatic push size groups about 4 ms of samples. With a zero window, set a delay per block to run the FIFO consumer, or zero to measure reception only. A positive window selects online processing. At 500 Hz, use a window of 500 samples with a 25-sample step for a 1 s history updated every 50 ms. The delay models elapsed time, excluding CPU contention. Check the peak option for hard deadlines.</p>
   <h3>Live LSL streams</h3><p>Use fixed-rate LSL sources. Sample age covers the time from acquisition to reading, including buffering and network delay. Measuring transport alone requires send times. To verify physical synchronization, record the same pulses on all sources.</p>
   <h3>Stopping and quitting</h3><p>Stopping a test discards the current trial and keeps completed trials. Closing the tab leaves the local service running. Use the power button to release resources and quit.</p>`);
 $('#exit').onclick=()=>confirmAction('Quit LSL Bench','Any active test will stop. External senders will keep streaming.','Quit',async()=>{

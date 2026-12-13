@@ -13,11 +13,41 @@
 <div class="row"><h1 id="title"></h1><div class="row"><button id="onepage" onclick="document.body.classList.add('brief');window.scrollTo(0,0)">One-page summary</button><button id="print" onclick="window.print()">Print trial</button></div></div>
 <div id="overview"></div>
 </header>
+<details id="implementation"><summary>01 &nbsp; LSL implementation · basic Python example</summary>
+<p id="implementationtext"></p>
+<p>This independent example sends a single value and a send timestamp on the same host. It checks the connection and the timing convention. Run it with pylsl installed.</p>
+<pre><code>from uuid import uuid4
+import pylsl as lsl
+
+uid = uuid4().hex
+info = lsl.StreamInfo("Probe", "Test", 2, 500, "double64", uid)
+out = lsl.StreamOutlet(info)
+match = lsl.resolve_byprop("source_id", uid, timeout=3)
+if not match:
+    raise TimeoutError("Probe unavailable")
+inlet = lsl.StreamInlet(match[0], processing_flags=0, recover=False)
+try:
+    inlet.open_stream(timeout=3)
+    if not out.wait_for_consumers(2):
+        raise TimeoutError("Receiver unavailable")
+    acquired = lsl.local_clock()
+    out.push_chunk([[1.0, lsl.local_clock()]], timestamp=[acquired])
+    rows, times = inlet.pull_chunk(timeout=1, max_samples=1)
+    read = lsl.local_clock()
+    if not times:
+        raise TimeoutError("No data")
+    print("Push to read (ms)", 1000 * (read - rows[0][1]))
+    print("Sample age (ms)", 1000 * (read - times[0]))
+finally:
+    inlet.close_stream()
+    del out</code></pre>
+</details>
+<section id="protocol"><h2>02 &nbsp; Tests performed</h2><div id="setup"></div></section>
 <section id="matrix" hidden></section>
 <div class="row pick"><h2 id="heading"></h2><select aria-label="Trial" id="round"></select></div>
 <div id="body"></div>
-<footer><details id="method"><summary>Method and pass criteria</summary><div id="methodtext"></div></details>
-<details><summary>Interpretation and correction options</summary><div id="tips"></div></details></footer>
+<footer><details id="method"><summary>Measurement methods and pass criteria</summary><div id="methodtext"></div></details>
+<details id="solutions"><summary>04 &nbsp; Possible solutions · LSL functions and trade-offs</summary><div id="tips"></div></details></footer>
 </main>
 <script type="application/json" id="data">/*DATA*/</script>
 <script>/*LOGIC*/

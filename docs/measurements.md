@@ -4,13 +4,13 @@
 
 LSL transports timestamped samples on independent streams. It does not discipline a sensor oscillator or force different sampling rates onto one shared grid. A pair of timestamps can agree even if the device driver introduced different delays before stamping the data.
 
-Keep four questions separate.
+Keep five questions separate.
 
 | Question | Measurement | Evidence needed |
 | --- | --- | --- |
 | Is the source rate correct? | Fitted sampling rate, signed ppm, end and peak accumulated drift | Continuous acquisition timestamps in the source clock and a sample sequence |
 | Is delivery keeping up? | Read delay, sample age, longest delivery gap, received count | Time of each read and a reference in the same time domain |
-| Is the payload intact? | Missing indices, order, changed samples, maximum absolute error | Known values and sample indices |
+| Can the application keep up? | Wait change, unfinished samples, skipped updates and result age | Independent read, processing start and finish times |\n| Is the payload intact? | Missing indices, order, changed samples, maximum absolute error | Known values and sample indices |
 | Do different sources agree on time? | Simulated phase error or repeated shared pulse skew | Overlapping acquisition windows or an independent common event |
 
 **Baseline rule.** During measurement, do not smooth timestamps, introduce pacing pauses, flush backlogs or drop data to improve a result. In live mode the receiver discards the pre-test queue once after connection and clock setup. Capture begins after this step.
@@ -29,7 +29,7 @@ The simulated index is carried with every sample. For live streams, the position
 
 LSL producers can start before consumers. An inlet opens a data connection, and simulated outlets wait for consumers before releasing the first sample. Simulation captures an exact sequence from zero. Live mode measures a finite window, with no claim about earlier samples. The receiver checks the exact name, optional source ID, advertised channel count and nominal rate. Duplicate matches are rejected. The app attempts discovery three times and disables automatic recovery during a trial to avoid silently joining discontinuous recordings. If a stream disappears, a loss error, silence or missing data may be observed depending on timing. Restart the source, rescan, and run a new trial.
 
-Local simulation uses one clock for scheduled sample acquisition, submission of each chunk and completion of each read. Each sender publishes about 4 ms of data per chunk, with at least one sample and explicit per-sample timestamps. The payload rate shown is channels × nominal Hz. The simulation also sends an index and submission timestamp per sample in double precision. Packet overhead and diagnostics are excluded from the displayed payload.
+Local simulation uses one clock for scheduled sample acquisition, submission of each chunk and completion of each read. By default each sender publishes about 4 ms of data per chunk, with at least one sample and explicit per-sample timestamps. The payload rate shown is channels × nominal Hz. The simulation also sends an index and submission timestamp per sample in double precision. Packet overhead and diagnostics are excluded from the displayed payload.
 
 - **Transport** covers submission through completion of the receiver read. It includes local scheduling, buffers and library work. It is not a wire-only measurement.
 - **Age** starts at scheduled acquisition in simulation or at the clock-corrected source timestamp for a live stream. It includes waiting to fill a chunk. A late producer can increase age without an increase in transport delay.
@@ -37,7 +37,33 @@ Local simulation uses one clock for scheduled sample acquisition, submission of 
 - **Integrity** is exact in simulation only when every expected index arrives once in order and all channel values agree with the deterministic reference. The report plots a window of channel one. Checks cover every channel. Live mode has no transmitted reference, so exact loss and reconstruction remain unavailable.
 - **Continuity** fails on an empty stream or a delivery gap above the largest of 250 ms, four nominal periods and the age budget. This check also includes the edges of the capture window.
 
-The p95 is computed over samples within each stream. A p95 pass permits individual excursions. Read the peaks when the application has a hard deadline. The first timed violation identifies an excursion of a criterion that failed the full trial. A rate fit over a whole trial has no single onset.
+The p95 is computed over samples within each stream. A p95 pass permits individual excursions. Enable **Fail on any delay over budget** for a hard deadline. The report retains p95, maxima and exceedance counts under either rule. The first timed violation identifies an excursion of a criterion that failed the full trial. A rate fit over a whole trial has no single onset.
+
+### Receiver and application workload
+
+Set `push_samples` to 0 for automatic grouping or to a fixed number of rows. The last push can be shorter. `push_count` counts changes in the submission timestamp observed by the receiver. The estimated push rate divides that count by the trial duration. A 20 kHz source sending 80 rows per call and a 500 Hz source sending two both submit around 250 chunks/s. Signal values per second and LSL calls per second stress different resources.
+
+The receiver opens one raw inlet per stream, uses `recover=False` and a one-second inlet buffer for typical rates, then visits each inlet in sequence. `processing.pull_timeout_ms` controls `pull_chunk`. Zero polls and sleeps about 0.5 ms between sweeps when caught up. A positive timeout can hold rows until the buffer fills or the timeout expires. It can delay other inlets in a multi-stream run. `pull_max_samples` selects the row cap, or zero chooses an adaptive cap. Each nonempty read stamps every row with the same clock reading just after return.
+
+| Quantity | Definition |
+| --- | --- |
+| Sender wait | Send stamp − acquisition time, including chunk assembly and scheduling |
+| Transit | Read time − mapped send stamp, available on simulated sources and timed probes |
+| Read age | Read time − mapped acquisition time, across all received samples |
+| Newest age | Read age of just the final sample in each read, weighted by read |
+| Wait | Processing start − read time, including time to assemble a block |
+| Service | Processing finish − processing start |
+| Result age | Processing finish − mapped acquisition time for each completed FIFO sample or latest window endpoint |
+| Wait change | Median of last 10% of completed waits − median of first 10%, available for at least 10 observations |
+
+For every mapped time use the original timestamp locally or add the current offset once for live data. The per-row components add up. Separate percentiles generally do not. Large wait change with stable transit and rate indicates an application backlog. Summing sample ages would count the same delay repeatedly.
+
+A worker computes a per-channel mean and waits `delay_ms` per job. This models elapsed work without reproducing the CPU, driver, filesystem or classifier load. All sources share one worker. The delay-only demand is the sum of input rates multiplied by delay in seconds and divided by `block_samples`. An estimate of 100% leaves no margin for work or scheduling overhead.
+
+- **FIFO** with `window_samples=0` and positive delay processes complete per-stream blocks in submission order, including a final partial block. A bounded queue holds 4,096 entries, each covering one or more blocks from a read. Rejected samples remain in the capture. The report counts rows pending at the scheduled stop and unfinished after an extra one-second drain. Any unfinished or rejected work fails. A zero delay with zero window disables the worker.
+- **Latest window** with `window_samples>0` starts once a complete window exists. Each job takes the newest available endpoint. The next eligible endpoint is one step (`block_samples`) later. Missed whole steps beyond the due point are counted and fail the test. Smaller delays can still slow the cadence, so compare the median observed interval with the intended step. No completed window is inconclusive. An undrained job fails. Results over the limit are measured and flagged. The benchmark never controls an actuator or discards the raw signal.
+
+**Optional corrections.** Keep an unmodified recording. Use `time_correction()` or `proc_clocksync` once. Test `proc_dejitter | proc_monotonize` with clock synchronization on a separate regular inlet and allow for settling. These options change timestamps and cannot repair the physical sampling rate. Use `samples_available()` to inspect backlog. Increasing `max_buflen` absorbs temporary stalls. `flush()` destroys queued data. For stable oscillator error, align using a counter and a time reference, then resample a separate copy. Pausing reads or deleting samples does not correct acquisition timing.
 
 ### Synchronization
 

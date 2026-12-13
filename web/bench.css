@@ -88,3 +88,10 @@ dialog::backdrop{background:#151b3566;backdrop-filter:blur(3px)}dialog .cardhead
 .trial-label{margin-top:16px}
 .trial-label small{font-weight:430}
 @media(min-width:641px) and (max-width:900px){.trial-label{grid-area:4/1;margin:0}}
+
+.strict{display:flex;align-items:center;gap:8px;font-size:12px;margin:12px 0 16px}
+.strict input{accent-color:var(--accent);box-shadow:none;width:16px;height:16px;margin:0}
+.count.warn{color:#913c12;background:#ffeddc}
+#processing .pair{align-items:flex-end}
+#processing .gridform{padding-bottom:18px}
+#processing .count{white-space:normal}

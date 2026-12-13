@@ -6,9 +6,17 @@ import numpy as np
 from pylsl import StreamInfo, StreamOutlet, local_clock
 
 
+TIMED_PROTOCOL = "lsl-bench-timed-v1"
+
+
 def frequency(spec):
     """Positive ppm means a faster oscillator."""
     return spec["rate"] * (1 + spec.get("ppm", 0) * 1e-6)
+
+
+def push_size(spec):
+    """Zero means automatic grouping into approximately 4 ms of signal."""
+    return spec.get("push_samples") or max(1, round(0.004 * frequency(spec)))
 
 
 def sample_count(spec, duration):
@@ -54,7 +62,7 @@ def send(outlet, spec, start, duration, cancel):
     """One thread per outlet. Timestamp each sample even inside a chunk."""
     rate = frequency(spec)
     count = sample_count(spec, duration)
-    chunk = max(1, round(0.004 * rate))
+    chunk = push_size(spec)
     sent = 0
     while sent < count and not cancel.is_set():
         indices = np.arange(sent, min(count, sent + chunk))
@@ -65,7 +73,8 @@ def send(outlet, spec, start, duration, cancel):
         # Do not publish a sample before its nominal acquisition instant.
         if cancel.wait(max(0.0, timestamps[-1] - local_clock())):
             break
+        times = timestamps.tolist()
         packet[:, -1] = local_clock()
-        outlet.push_chunk(packet, timestamp=timestamps.tolist())
+        outlet.push_chunk(packet, timestamp=times)
         sent += len(indices)
     return sent

@@ -10,24 +10,31 @@ import numpy as np
 from pylsl import StreamInfo, StreamOutlet, local_clock
 
 from settings import validate
-from transmission import frequency, signal
+from transmission import TIMED_PROTOCOL, frequency, push_size, signal
 
 
-def _publish(outlet, spec, start, stop):
+def _publish(outlet, spec, start, stop, timed):
     rate = frequency(spec)
-    chunk = max(1, round(0.004 * rate))
+    chunk = push_size(spec)
     first = 0
     try:
         while not stop.is_set():
             indices = np.arange(first, first + chunk)
             stamps = start + indices / rate
             values = signal(spec, indices)
+            if timed:
+                packet = np.empty((len(indices), spec["channels"] + 1), dtype=np.float64)
+                packet[:, :-1] = values
+                values = packet
             delay = stamps[-1] - local_clock()
             if delay < -3:
                 raise RuntimeError(f"Sender '{spec['name']}' is overloaded. Reduce the load.")
             if stop.wait(max(0, delay)):
                 break
-            outlet.push_chunk(values, timestamp=stamps.tolist())
+            times = stamps.tolist()
+            if timed:
+                values[:, -1] = local_clock()
+            outlet.push_chunk(values, timestamp=times)
             first += chunk
     except Exception as exc:
         # A failed native push can otherwise remain reachable through a future.
@@ -36,12 +43,13 @@ def _publish(outlet, spec, start, stop):
         raise
 
 
-def broadcast(cfg, stop=None):
-    """Emit the configured channels only. Runs until Ctrl+C, cancellation or error."""
+def broadcast(cfg, stop=None, timed=False):
+    """Optionally include a submission timestamp for a clock-mapped LAN probe."""
     # The selected profile may describe a stress sweep or a real recording.
     # Check the volume of the actual simultaneous senders before opening outlets.
     specs = validate({**cfg, "mode": "simulated", "test": "sync",
                       "duration": 1, "repeats": 1})["senders"]
+    specs = [dict(s, push_samples=cfg.get("push_samples", 0)) for s in specs]
     if stop is None:
         stop = threading.Event()
     identity = uuid.uuid4().hex[:12]
@@ -49,16 +57,20 @@ def broadcast(cfg, stop=None):
     with ThreadPoolExecutor(max_workers=len(specs)) as pool:
         try:
             for number, spec in enumerate(specs, 1):
-                source = f"bench-{identity}-{number:02}"
-                info = StreamInfo(spec["name"], spec["kind"], spec["channels"],
-                                  spec["rate"], "float32", source)
+                prefix = TIMED_PROTOCOL if timed else "bench"
+                source = f"{prefix}-{identity}-{number:02}"
+                info = StreamInfo(spec["name"], spec["kind"], spec["channels"] + int(timed),
+                                  spec["rate"], "double64" if timed else "float32", source)
+                if timed:
+                    info.desc().append_child_value("bench_protocol", TIMED_PROTOCOL)
+                    info.desc().append_child_value("push_samples", str(push_size(spec)))
                 outlets.append(StreamOutlet(info, max_buffered=max(1, math.ceil(2 / spec["rate"]))))
                 print(f"{spec['name']} | {spec['channels']} ch | {spec['rate']:g} Hz | {source}",
                       flush=True)
             print("LSL broadcast active. Press Ctrl+C to stop.", flush=True)
             start = local_clock() + 0.1
             futures = [
-                pool.submit(_publish, outlet, spec, start + spec["offset_s"], stop)
+                pool.submit(_publish, outlet, spec, start + spec["offset_s"], stop, timed)
                 for spec, outlet in zip(specs, outlets)
             ]
             while not stop.wait(0.1):

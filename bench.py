@@ -11,7 +11,7 @@ from settings import BASE, plan
 import summary
 
 
-def _worker(pipe, stop, specs, duration, simulated, limits):
+def _worker(pipe, stop, specs, duration, simulated, limits, processing, strict_timing):
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         from reception import capture
@@ -20,11 +20,11 @@ def _worker(pipe, stop, specs, duration, simulated, limits):
         def progress(fraction, message):
             pipe.send(("progress", (fraction, message)))
 
-        streams = capture(specs, duration, simulated, stop, progress)
+        streams = capture(specs, duration, simulated, stop, progress, processing)
         if stop.is_set():
             raise InterruptedError()
         progress(1, "Checking signals")
-        result = analyze(streams, simulated, limits)
+        result = analyze(streams, simulated, limits, strict_timing=strict_timing)
         for row, spec in zip(result["streams"], specs):
             row.update(kind=spec["kind"], offset_s=spec["offset_s"], ppm=spec["ppm"],
                        trigger=spec["trigger"])
@@ -50,7 +50,8 @@ def run_case(cfg, specs, cancel, progress):
     read, write = ctx.Pipe(duplex=False)
     stop = ctx.Event()
     child = ctx.Process(target=_worker, args=(
-        write, stop, specs, cfg["duration"], cfg["mode"] == "simulated", cfg["limits"]))
+        write, stop, specs, cfg["duration"], cfg["mode"] == "simulated",
+        cfg["limits"], cfg["processing"], cfg["strict_timing"]))
     child.start()
     write.close()
     deadline = time.monotonic() + 60 + cfg["duration"] + max(s["offset_s"] for s in specs)
@@ -155,6 +156,11 @@ def export(directory, data):
     columns = ["number", "status", "name", "channels", "rate", "rate_hz", "count", "sent",
                "missing", "drift_ppm", "drift_ms", "peak_drift_ms", "latency_ms", "age_ms",
                "age_max_ms", "latency_max_ms", "max_silence_ms", "jitter_ms", "max_error",
+               "push_samples", "push_count", "sender_wait_ms", "age_over", "latency_over",
+               "read_count", "read_size", "pull_max_samples", "newest_age_ms", "newest_max_ms",
+               "window_samples", "updates", "update_period_ms", "skipped", "update_pending",
+               "processed", "unfinished", "rejected", "pending_at_end", "queue_ms", "queue_peak_ms",
+               "queue_growth_ms", "processing_ms", "result_ms", "result_max_ms", "result_over",
                "mismatches", "reconstructed", "sync_max_ms", "sync_status", "trial_status",
                "first_violation_s", "issues"]
     with (directory / "metrics.csv").open("w", newline="", encoding="utf-8-sig") as file:
@@ -183,7 +189,8 @@ def execute(cfg, directory: Path, cancel, update):
     _write(directory / "config.json", json.dumps(cfg, indent=2, ensure_ascii=False))
     cases = []
     data = dict(created=datetime.now(timezone.utc).isoformat(timespec="seconds"), cases=cases,
-                label=cfg.get("label",""), **{k: cfg[k] for k in ("mode", "test", "limits", "duration", "repeats")})
+                label=cfg.get("label",""), **{k: cfg[k] for k in ("mode", "test", "limits", "duration", "repeats",
+                "processing", "strict_timing", "push_samples")})
     jobs = plan(cfg)
     for i, specs in enumerate(jobs, 1):
         if cancel.is_set():

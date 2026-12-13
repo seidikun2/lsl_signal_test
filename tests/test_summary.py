@@ -59,3 +59,25 @@ def test_live_sync_unknown_does_not_claim_verified_integrity():
     html = standalone([compact(d)])
     assert "Skew unavailable" in html and "No common pulse." in html
     assert "Exact" not in html and "Mismatch" not in html
+
+
+def test_consumer_and_strict_peaks_are_visible_without_private_payloads():
+    cfg = read_config()
+    s = sample(status="fail")
+    s.update(age_max_ms=12, newest_max_ms=3, newest_age_ms=2, latency_max_ms=4,
+             result_ms=20, result_max_ms=42, queue_ms=9, unfinished=2,
+             issues=["Result age peak exceeds the limit."])
+    run = report(cfg, [s], "fail")
+    run.update(processing=dict(block_samples=5, delay_ms=3), strict_timing=True)
+    html = standalone([compact(run)])
+    assert "Result max" in html and "42 !" in html and "Newest max" in html
+    assert "2 received samples unfinished" in html
+    assert "123456789" not in html and "push_chunk(" not in html
+
+
+def test_summary_distinguishes_passing_p95_from_individual_spikes():
+    s = sample()
+    s.update(latency_max_ms=10, latency_over=3)
+    html = standalone([compact(report(read_config(), [s]))])
+    assert "3 late transit observations (peak 10 ms)" in html
+    assert "P95 passed" in html

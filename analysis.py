@@ -29,17 +29,23 @@ def _overview_indices(n, *traces):
     """Keep both ends and local extrema of every trace, in original sample order."""
     if n <= PLOT_POINTS:
         return np.arange(n)
-    block = math.ceil(n / ((PLOT_POINTS - 2) // (2 * len(traces))))
+    block = math.ceil(n / ((PLOT_POINTS - 2 - 4 * len(traces)) // (2 * len(traces))))
     starts = np.arange(0, n, block)
     selected = [[0, n - 1]]
     for trace in traces:
         if trace is None:
             continue
         # The last (short) block participates even if it has just one point.
-        parts = trace[:starts[-1]].reshape(-1, block)
-        for arg in (np.argmin, np.argmax):
+        # A timed-out consumer leaves a tail of missing values. Retain the
+        # transition and don't let NaNs mask extrema in the last processed block.
+        valid = np.isfinite(trace)
+        if not valid.all():
+            selected.append(np.flatnonzero(np.diff(valid))[:2])
+        for arg, fill in ((np.argmin, np.inf), (np.argmax, -np.inf)):
+            values = trace if valid.all() else np.where(valid, trace, fill)
+            parts = values[:starts[-1]].reshape(-1, block)
             selected.append(starts[:-1] + arg(parts, axis=1))
-            selected.append([starts[-1] + arg(trace[starts[-1]:])])
+            selected.append([starts[-1] + arg(values[starts[-1]:])])
     return np.unique(np.concatenate(selected))
 
 
@@ -80,7 +86,7 @@ def _fit_period(x, t):
     return float((dx * (t - t.mean())).sum() / np.square(dx).sum())
 
 
-def _stream(s, simulated, limits):
+def _stream(s, simulated, limits, strict_timing=False):
     rate = float(s["rate"])
     stamps = np.asarray(s["timestamps"], dtype=float)
     received = np.asarray(s["received"], dtype=float)
@@ -189,31 +195,113 @@ def _stream(s, simulated, limits):
         if excess.any():
             issue("Accumulated drift exceeds the limit.", t[excess.argmax()])
 
-    def delay(origin, key, title):
-        if not n or not np.isfinite(origin).all() or not np.isfinite(received).all():
-            return None
-        values = (received - origin) * 1000
-        r[key + "_ms"] = float(np.percentile(values, 95))
-        r[key + "_max_ms"] = float(values.max())
-        if values.min() < (-0.001 if simulated else -0.5):
+    def grade_delay(values, key, title):
+        measured = values[np.isfinite(values)]
+        if not len(measured):
+            return
+        r[key + "_ms"] = float(np.percentile(measured, 95))
+        r[key + "_max_ms"] = float(measured.max())
+        if measured.min() < (-0.001 if simulated else -0.5):
             issue(title + " is negative. Check clock alignment.",
-                  t[values.argmin()], "fail" if simulated else "unknown")
-        limit = limits[key + "_ms"] + resolution * 1000
+                  t[np.nanargmin(values)], "fail" if simulated else "unknown")
+        limit = limits.get(key + "_ms", 25) + resolution * 1000
+        over = values > limit
+        r[key + "_over"] = int(over.sum())
         if r[key + "_ms"] > limit:
-            issue(title + " p95 exceeds the limit.", t[(values > limit).argmax()])
-        return values
+            issue(title + " p95 exceeds the limit.", t[over.argmax()])
+        elif strict_timing and over.any():
+            issue(title + " peak exceeds the limit.", t[over.argmax()])
 
-    age = delay(local, "age", "Sample age")
-    latency = None
-    if simulated:
-        if not np.isfinite(s["pushed"]).all():
+    r.update(push_samples=s.get("push_samples"), push_count=None,
+             timed=bool(s.get("timed")), sender_wait_ms=None,
+             age_over=None, latency_over=None, result_over=None,
+             processed=None, unfinished=None, rejected=None, pending_at_end=None,
+             queue_ms=None, queue_peak_ms=None, queue_growth_ms=None,
+             processing_ms=None, result_ms=None, result_max_ms=None)
+    latest = bool(s.get("window_samples"))
+    r.update(pull_max_samples=s.get("pull_max_samples"), read_count=0, newest_age_ms=None,
+             newest_max_ms=None, read_size=None, window_samples=s.get("window_samples", 0),
+             updates=None, update_period_ms=None, skipped=None, update_pending=None)
+    age = latency = waiting = result_age = service = None
+    if n and np.isfinite(received).all() and np.isfinite(local).all():
+        age = (received - local) * 1000
+        grade_delay(age, "age", "Sample age")
+        # A read stamps every returned row with the same application clock.
+        ends = np.flatnonzero(np.r_[np.diff(received) != 0, True])
+        r.update(read_count=len(ends), read_size=float(np.median(np.diff(np.r_[-1, ends]))),
+                 newest_age_ms=float(np.percentile(age[ends], 95)), newest_max_ms=float(age[ends].max()))
+    if simulated or s.get("timed"):
+        pushed = np.asarray(s["pushed"], dtype=float)
+        if not np.isfinite(pushed).all():
             issue("Missing send timestamp.")
-        latency = delay(s["pushed"], "latency", "Transport latency")
+        elif n:
+            r["push_count"] = 1 + int(np.count_nonzero(np.diff(pushed)))
+            if np.isfinite(stamps).all():
+                r["sender_wait_ms"] = float(np.percentile((pushed - stamps) * 1000, 95))
+            # The correction maps both the acquisition and send timestamps to the receiver.
+            mapped = pushed if simulated else pushed + s["correction"]
+            if np.isfinite(mapped).all() and np.isfinite(received).all():
+                latency = (received - mapped) * 1000
+                grade_delay(latency, "latency", "Transport latency")
+
+    if "processing_end" in s:
+        started, finished = s["processing_start"], s["processing_end"]
+        done = np.isfinite(started) & np.isfinite(finished)
+        r["rejected"] = int(s.get("rejected", 0))
+        r["processed"] = int(done.sum())
+        r["unfinished"] = n - r["processed"]
+        deadline = s["start"] + s["duration"]
+        r["pending_at_end"] = int(np.sum((received <= deadline) & (~done | (finished > deadline))))
+        if latest:
+            r.update(updates=int(done.sum()), skipped=s["skipped"], update_pending=s["update_pending"],
+                     processed=None, unfinished=None, pending_at_end=None)
+            if done.sum() > 1:
+                r["update_period_ms"] = float(np.median(np.diff(finished[done])) * 1000)
+            if s["skipped"]:
+                issue("Online processing skipped one or more complete update intervals.")
+            if s["update_pending"]:
+                issue("An online window was still pending after the drain window.")
+            if not done.any():
+                issue("No complete online window was measured. Increase the trial length.", status="unknown")
+        elif r["unfinished"]:
+            issue("Processing did not finish for all received samples within the drain window.",
+                  t[(~done).argmax()])
+        if r["rejected"]:
+            issue("The application queue reached its capacity. Some blocks were rejected.")
+        if done.any():
+            waiting = np.where(done, (started - received) * 1000, np.nan)
+            service = np.where(done, (finished - started) * 1000, np.nan)
+            if np.any(waiting[done] < 0) or np.any(service[done] < 0):
+                issue("Invalid processing timestamps.")
+            waits = waiting[done]
+            r["queue_ms"] = float(np.percentile(waits, 95))
+            r["queue_peak_ms"] = float(waits.max())
+            r["processing_ms"] = float(np.percentile(service[done], 95))
+            if len(waits) >= 10:
+                width = len(waits) // 10
+                r["queue_growth_ms"] = float(np.median(waits[-width:]) - np.median(waits[:width]))
+            if age is not None:
+                result_age = np.where(done, (finished - local) * 1000, np.nan)
+                grade_delay(result_age, "result", "Result age")
+
     view = t if ordered else np.arange(n) / rate
     series = _signal_window(s, view, indices, r["first_violation_s"] or 0)
-    idx = _overview_indices(n, age, latency, drift)
+    traces = dict(age=age, latency=latency, drift=drift)
+    if latest and "processing_end" in s:
+        # Store window endpoints on their own time grid, without interpolating
+        # through all the intervening unclassified samples.
+        points = np.flatnonzero(done)
+        if len(points):
+            values = [v[points] for v in (waiting, service, result_age) if v is not None]
+            points = points[_overview_indices(len(points), *values)]
+        series["work_time"] = _numbers(view[points])
+        for key, trace in (("queue", waiting), ("service", service), ("result_age", result_age)):
+            series[key] = _numbers(trace[points]) if trace is not None else [None] * len(points)
+    elif "processing_end" in s:
+        traces.update(queue=waiting, result_age=result_age, service=service)
+    idx = _overview_indices(n, *traces.values())
     series["time"] = _numbers(view[idx])
-    for key, trace in (("age", age), ("latency", latency), ("drift", drift)):
+    for key, trace in traces.items():
         series[key] = _numbers(trace[idx]) if trace is not None else [None] * len(idx)
     r["series"] = series
     return r
@@ -286,11 +374,11 @@ def _sync(streams, results, simulated, limit):
                   len(times), first)
 
 
-def analyze(streams, simulated, limits):
+def analyze(streams, simulated, limits, strict_timing=False):
     """Summarize one trial from native sample grids. A failure dominates uncertainty."""
     if not streams:
         raise ValueError("Select at least one source.")
-    results = [_stream(s, simulated, limits) for s in streams]
+    results = [_stream(s, simulated, limits, strict_timing) for s in streams]
     sync = _sync(streams, results, simulated, limits["sync_ms"])
     status = {r["status"] for r in results} | {sync["status"]}
     return dict(status="fail" if "fail" in status else "unknown" if "unknown" in status else "pass",

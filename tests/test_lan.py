@@ -39,3 +39,24 @@ def test_broadcast_two_external_streams_without_instrumentation():
             stop.set()
             producer.result(timeout=5)
     assert not any(s["name"].startswith(token) for s in discover(0.55))
+
+
+def test_timed_probe_carries_submission_clock_outside_the_signal():
+    token = uuid.uuid4().hex
+    config = read_config()
+    config.update(senders=[dict(name=token, kind="EEG", channels=3, rate=500)], push_samples=5)
+    stop = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        producer = pool.submit(broadcast, config, stop, timed=True)
+        try:
+            request, = [s for s in discover() if s["name"] == token]
+            assert request["timed"] and request["channels"] == 3
+            data, = capture([request], .4, False, threading.Event(), lambda *_: None)
+            assert data["push_samples"] == 5 and data["timed"]
+            assert data["values"].shape[1] == 3
+            assert np.all(data["timestamps"] <= data["pushed"])
+            assert 0 < np.count_nonzero(np.diff(data["pushed"])) < len(data["received"])
+        finally:
+            stop.set()
+            producer.result(timeout=5)
+    assert not any(s["name"] == token for s in discover(.55))

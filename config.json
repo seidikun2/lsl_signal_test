@@ -1,5 +1,14 @@
 {
   "label": "",
+  "push_samples": 0,
+  "processing": {
+    "delay_ms": 0,
+    "block_samples": 1,
+    "window_samples": 0,
+    "pull_timeout_ms": 0,
+    "pull_max_samples": 0
+  },
+  "strict_timing": false,
   "mode": "simulated",
   "test": "sync",
   "duration": 10,
@@ -112,6 +121,7 @@
   ],
   "real": [],
   "sweep": {
+    "ppm": 0,
     "channels": [
       8,
       16,
@@ -130,6 +140,7 @@
     "drift_ms": 2,
     "latency_ms": 5,
     "age_ms": 15,
+    "result_ms": 25,
     "sync_ms": 5
   }
 }

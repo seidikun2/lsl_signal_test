@@ -37,13 +37,29 @@
           <label>Repetitions<input id="repeats" type="number" min="1" max="50"></label>
         </div>
         <label class="trial-label">Test name <small>(optional)</small><input type="text" maxlength="48" id="label" placeholder="e.g. Wired baseline"></label>
-        <details id="criteria"><summary><i data-icon="target"></i>Pass criteria<i data-icon="down"></i></summary><div id="limits"></div></details>
+        <details id="criteria"><summary><i data-icon="target"></i>Pass criteria<i data-icon="down"></i></summary><div id="limits"></div>
+          <label class="strict"><input type="checkbox" id="strict">Fail on any delay over budget</label></details>
         <div class="summary"><h3>Test summary</h3><div id="summary"></div></div>
       </div>
     </aside>
     <div class="panels">
       <section class="card" id="preview"></section>
       <section class="card" id="senders"></section>
+      <section class="card" id="processing">
+        <div class="cardhead"><h2><i data-icon="time"></i>Delivery &amp; processing</h2><span id="loopStatus" class="count"></span></div>
+        <div class="gridform">
+          <div class="pair">
+            <label id="pushField">Samples per push<input id="push" type="number" min="0" max="4096"></label>
+            <label>Pull timeout (ms)<input id="timeout" type="number" step="any" min="0" max="250"></label>
+            <label>Max rows per pull (0 = auto)<input id="pullSize" type="number" min="0" max="4096"></label>
+            <label>Latest window (0 = FIFO)<input id="windowSize" type="number" min="0" max="100000"></label>
+            <label>Delay per job (ms)<input id="delay" type="number" step="any" min="0" max="1000"></label>
+            <label>Block or step (samples)<input id="block" type="number" min="1" max="4096"></label>
+            <label id="sweepField">Sweep drift (ppm)<input id="sweepPpm" type="number" step="any" min="-50000" max="50000"></label>
+          </div>
+          <p id="loadHint"></p>
+        </div>
+      </section>
       <p class="footnote"><i data-icon="info"></i><span id="note"></span></p>
     </div>
   </div>

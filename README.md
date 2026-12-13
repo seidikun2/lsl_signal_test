@@ -2,7 +2,7 @@
 
 Run a repeatable Lab Streaming Layer (LSL) test on a local computer, test the LAN with a second computer, or inspect several live device streams at once. The browser interface runs locally. No account or cloud upload is required.
 
-[Example one-page report](examples/test-summary.pdf) · [Two-computer test](docs/network.md) · [Building executables](docs/distribution.md) · [Measurement guide](docs/measurements.md) · [Review prompt](docs/review-prompt.md)
+[64-channel timing results](examples/processing/summary.pdf) · [Test profiles and interpretation](examples/processing/README.md) · [Multistream report](examples/test-summary.pdf) · [Two-computer test](docs/network.md) · [Building executables](docs/distribution.md) · [Measurement guide](docs/measurements.md) · [Review prompt](docs/review-prompt.md)
 
 ## Start here
 
@@ -37,14 +37,23 @@ The launcher installs packages into `.venv-bench`. For the VS Code Run button, u
 3. In **Reports**, select one or several runs. **One-page summary** shows pass counts, test settings, limits, and flagged measurements. Choose **Print / Save PDF** with A4 paper. **Summary HTML** saves an offline copy. Very large selections shrink to fit, so split them by setup for easier reading.
 4. Save the settings from **Settings → Save configuration**. Use **Import JSON** to repeat the setup. Add a test name to distinguish sites, hardware or network conditions.
 
+### Reproduce a 64-channel delay
+
+1. Open **Settings → Import JSON**. Choose `examples/processing/auto.json` from the repository, or `profiles/auto.json` from a packaged build. Run the test. Automatic batching sends about 250 chunks/s at both 500 Hz and 20,000 Hz.
+2. Repeat with `recorder.json` to measure blocking reads at 500 Hz. Compare **Read age** for all samples with **Newest** for the last sample of each read. A low newest age can hide older samples in the batch.
+3. Compare `slow.json` and `batched.json`. Both spend 3 ms per job. At 500 Hz, one sample arrives every 2 ms. Processing one sample per job creates backlog. Five per job leaves more time between jobs.
+4. Compare `online.json`, `polling.json` and `overrun.json` for a sliding-window application. Use `drift.json` to verify a known +500 ppm source. Choose **Fail on any delay over budget** under **Pass criteria** for hard deadlines.
+
+Use **Delivery & processing** to vary one factor at a time. Zero delay and zero window select read-only capture. A positive delay with zero window runs a FIFO consumer. A positive window always processes the latest complete window and makes the block size the minimum update step. Window and step are in samples per source. See [measurements](docs/measurements.md) for formulas and [all profiles](examples/processing/README.md) for measured examples.
+
 ### Choose a test
 
 | Test | What to set | What it checks |
 | --- | --- | --- |
 | Simulated · Synchronization | Edit a sender with the pencil. Expand EMG to edit the ten sources separately. | Simultaneous capture, waveform integrity, rate error, relative sampling phase, sample age and transport on one computer. |
 | Simulated · Stress test | Enter channel counts and rates as lists or inclusive `start:end:step` ranges. Set duration and repeats. | One synthetic sender per combination. Every repeat must pass to qualify that combination. |
-| Live LSL | Start fixed-rate numeric LSL sources. Use **Scan network** or enter the exact stream name, optional source ID, channel count and sampling rate. | Connection, continuity, apparent rate and sample age. For physical synchronization, record the same digital pulses in each source and set the one-based pulse channel on each. |
-| Two computers | Run `--broadcast` on computer A. Select those senders in **Live LSL** on B. | Network discovery and delivery under actual LAN conditions. See [network test](docs/network.md). |
+| Live LSL | Start fixed-rate numeric LSL sources. Use **Scan network** or enter the exact stream name, optional source ID, channel count and sampling rate. | Connection, continuity, apparent rate and sample age. Timed probes also estimate push-to-read delay. For physical synchronization, record the same digital pulses in each source and set the one-based pulse channel on each. |
+| Two computers | Run `--timed-broadcast` on computer A to include send timestamps, or `--broadcast` for ordinary signals. Select those senders in **Live LSL** on B. | Network discovery and delivery under actual LAN conditions. See [network test](docs/network.md). |
 
 The starting profile has 13 independent senders and 49 measurement channels. It includes a 32-channel EEG at 1,000 Hz, a six-channel IMU at 128 Hz, ten one-channel EMGs at 512 Hz and a one-channel sensor at 50 Hz. The IMU channel count and EMG grouping are editable assumptions. Offsets control the first sample. All simulated outlets are announced before streaming so the receiver can connect.
 

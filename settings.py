@@ -73,6 +73,22 @@ def validate(config):
     cfg.update(sweep=dict(channels=_grid(grid.get("channels", [32]), "Channels", 2048, True),
                           rates=_grid(grid.get("rates", [1000]), "Rates (Hz)", 100000)),
                limits={key: number(limits.get(key), f"Limit {key}", 0, 1e6) for key in LIMITS})
+    processing = config.get("processing", {})
+    if not isinstance(processing, dict) or type(config.get("strict_timing", False)) is not bool:
+        raise ValueError("Check processing and peak timing settings.")
+    cfg["processing"] = dict(
+        delay_ms=number(processing.get("delay_ms", 0), "Processing delay (ms)", 0, 1000),
+        block_samples=number(processing.get("block_samples", 1), "Samples per processing block",
+                             1, 4096, integer=True),
+        window_samples=number(processing.get("window_samples", 0), "Latest window size",
+                              0, 100000, integer=True),
+        pull_timeout_ms=number(processing.get("pull_timeout_ms", 0), "Pull timeout (ms)", 0, 250),
+        pull_max_samples=number(processing.get("pull_max_samples", 0), "Maximum pull size",
+                                0, 4096, integer=True))
+    cfg["strict_timing"] = config.get("strict_timing", False)
+    cfg["push_samples"] = number(config.get("push_samples", 0), "Samples per push", 0, 4096, integer=True)
+    cfg["sweep"]["ppm"] = number(grid.get("ppm", 0), "Sweep drift (ppm)", -50000, 50000)
+    cfg["limits"]["result_ms"] = number(limits.get("result_ms", 25), "Result age limit (ms)", 0, 1e6)
     cases = plan(cfg)
     if len(cases) > 256:
         raise ValueError("Reduce the sweep or repeats to 256 trials or fewer.")
@@ -98,9 +114,10 @@ def validate(config):
 def plan(cfg):
     if cfg["test"] == "stress":
         grid = cfg["sweep"]
-        cases = [[sender(dict(name="Load", kind="EEG", channels=c, rate=r), False)]
+        cases = [[sender(dict(name="Load", kind="EEG", channels=c, rate=r, ppm=grid.get("ppm", 0)), False)]
                  for c, r in product(grid["channels"], grid["rates"])]
         cases.sort(key=lambda specs: specs[0]["channels"] * specs[0]["rate"])
     else:
         cases = [cfg["real" if cfg["mode"] == "real" else "senders"]]
-    return [specs for specs in cases for _ in range(cfg["repeats"])]
+    return [[dict(spec, push_samples=cfg.get("push_samples", 0)) for spec in specs]
+            for specs in cases for _ in range(cfg["repeats"])]

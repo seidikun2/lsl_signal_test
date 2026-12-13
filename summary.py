@@ -55,8 +55,10 @@ def limits_text(data):
     limits = data["limits"]
     parts = [f'±{fmt(limits["drift_ppm"])} ppm', f'{fmt(limits["drift_ms"])} ms drift',
              f'{fmt(limits["age_ms"])} ms age']
-    if data["mode"] == "simulated":
-        parts.append(f'{fmt(limits["latency_ms"])} ms transport')
+    if data["mode"] == "simulated" or any(s.get("timed") for c in data["cases"] for s in c["streams"]):
+        parts.append(f'{fmt(limits["latency_ms"])} ms transit')
+    if any(data.get("processing", {}).get(k) for k in ("delay_ms", "window_samples")):
+        parts.append(f'{fmt(limits["result_ms"])} ms result')
     if data["test"] == "sync":
         parts.append(f'{fmt(limits["sync_ms"])} ms skew')
     return " · ".join(parts)
@@ -106,6 +108,24 @@ def _section(d, number):
              "Injected drift" if shifted else "Simulated baseline")
     limits = d["limits"]
     detail = []
+    processing = d.get("processing", {})
+    window = processing.get("window_samples", 0)
+    active = bool(processing.get("delay_ms") or window)
+    strict = d.get("strict_timing", False)
+    unit = "max" if strict else "p95"
+    suffix = "_max_ms" if strict else "_ms"
+    setup = ["Local simulation" if sim else "Live LSL"]
+    if sim:
+        size = d.get("push_samples", 0)
+        setup.append(f"{size} row{'s' if size != 1 else ''}/push" if size else "Auto push (~4 ms)")
+    setup.append(f'{fmt(processing.get("pull_timeout_ms", 0))} ms pull timeout')
+    if active:
+        block = processing["block_samples"]
+        task = f"window of {window} · step {block}" if window else f"{block} row{'s' if block != 1 else ''}"
+        setup.append(f'{fmt(processing["delay_ms"])} ms per {task}')
+    else:
+        setup.append("Read only")
+    setup.append("Peak deadlines" if strict else "P95 deadlines")
     sync = [c["sync"] for c in cases if c["sync"]["status"] != "na"]
     if sync:
         grade = "fail" if any(s["status"] == "fail" for s in sync) else (
@@ -113,7 +133,7 @@ def _section(d, number):
         skew = worst(sync, "max_ms")
         text = f"Skew {fmt(skew)} ms" if skew is not None else "Skew unavailable"
         detail.append(f'<strong class="{grade}">{text} · {STATE[grade]}</strong>')
-    if stress and d["max_pass"] is not None:
+    if stress and len(d["grid"]) > 1 and d["max_pass"] is not None:
         detail.append(f'Highest pass {fmt(d["max_pass"])} values/s')
     reason = set()
     for c in cases:
@@ -121,6 +141,8 @@ def _section(d, number):
             reason.add(escape(c["error"]))
         for s in c["streams"]:
             for msg in s["issues"]:
+                if msg.startswith(("Processing did not finish", "Online processing skipped")):
+                    continue
                 if "exceeds the limit" not in msg:
                     reason.add(escape(s["name"] + " · " + msg))
         if c["sync"]["status"] == "unknown":
@@ -130,6 +152,7 @@ def _section(d, number):
     title_line = (f'<div class="run"><b>{number:02} &nbsp; {title}</b>'
                   f'<span>{date} UTC · {fmt(d["duration"])} s × {d.get("repeats", 1)}</span>'
                   f'<span class="right">{" ".join(detail)}</span>{badge(d["status"])}</div>')
+    newest = any(s.get("newest_age_ms") is not None for c in cases for s in c["streams"])
     table = []
     for name, channels, rate, rows, status, passed in groups(d):
         verified = sim and rows and all(s["reconstructed"] for s in rows)
@@ -138,20 +161,44 @@ def _section(d, number):
             f'<tr><td>{escape(name)}</td><td>{channels}</td><td>{fmt(rate)}</td>'
             + metric(rows, "drift_ppm", limits["drift_ppm"], "Sampling rate error")
             + metric(rows, "peak_drift_ms", limits["drift_ms"], "Accumulated drift")
-            + metric(rows, "age_ms", limits["age_ms"], "Sample age p95")
-            + metric(rows, "latency_ms", limits["latency_ms"], "Transport latency p95")
+            + metric(rows, "age" + suffix, limits["age_ms"], "Sample age")
+            + (f'<td>{fmt(worst(rows, "newest_max_ms" if strict else "newest_age_ms"))}</td>' if newest else "")
+            + metric(rows, "latency" + suffix, limits["latency_ms"], "Transport latency")
+            + ((f'<td>{fmt(worst(rows, "queue_ms"))}</td>'
+                + metric(rows, "result" + suffix, limits["result_ms"], "Result age"))
+               if active else "")
             + f'<td class="{"fail" if match == "Mismatch" else ""}">{match}</td>'
             + f'<td>{passed}</td><td>{badge(status)}</td></tr>')
     if table:
         table = ['<table><thead><tr><th>Source</th><th>Ch</th><th>Hz</th><th>Rate ppm</th>'
-                 '<th>Drift ms</th><th>Age p95</th><th>Transit p95</th><th>Signal</th>'
-                 '<th>Passed</th><th>Result</th></tr></thead><tbody>', *table, '</tbody></table>']
+                 f'<th>Drift ms</th><th>Age {unit}</th>'
+                 + (f'<th>Newest {unit}</th>' if newest else "")
+                 + f'<th>Transit {unit}</th>'
+                 + (f'<th>Wait p95</th><th>Result {unit}</th>' if active else "")
+                 + '<th>Signal</th><th>Passed</th><th>Grade</th></tr></thead><tbody>',
+                 *table, '</tbody></table>']
+    if active:
+        unfinished = sum(s.get("unfinished") or 0 for c in cases for s in c["streams"])
+        if window:
+            updates = sum(s.get("updates") or 0 for c in cases for s in c["streams"])
+            skipped = sum(s.get("skipped") or 0 for c in cases for s in c["streams"])
+            reason.add(f"{updates:,} window results · {skipped:,} full steps skipped. Result age starts at the newest sample.")
+        if unfinished:
+            reason.add(f"{unfinished:,} received samples unfinished. Result times cover completed work only.")
+    if not strict:
+        for key, label in (("latency", "transit"), ("age", "read age"), ("result", "result age")):
+            spikes = [s for c in cases for s in c["streams"] if s.get(key + "_over")
+                      and s[key + "_ms"] <= limits[key + "_ms"]]
+            if spikes:
+                count = sum(s[key + "_over"] for s in spikes)
+                reason.add(f"P95 passed with {count:,} late {label} observations (peak {fmt(worst(spikes, key + '_max_ms'))} ms).")
     if shifted:
         reason.add("Frequency offsets were injected on purpose to check drift detection.")
     if len(cases) != d["planned"]:
         reason.add(f'Only {len(cases)} of {d["planned"]} trials finished.')
     notes = f'<div class="why">{" ".join(sorted(reason))}</div>' if reason else ""
-    return title_line + f'<div class="limits">Limits · {limits_text(d)}</div>' + "".join(table) + notes
+    return (title_line + '<div class="limits">' + ' · '.join(setup) + '</div>'
+            + f'<div class="limits">Limits · {limits_text(d)}</div>' + "".join(table) + notes)
 
 
 def sheet(runs):
@@ -172,8 +219,8 @@ def sheet(runs):
     <div class="legend"><b>! Outside limit</b> &nbsp; · &nbsp; — Unavailable &nbsp; · &nbsp; All delays in ms &nbsp; · &nbsp; Worst observed value per column</div>
     {rows}
     <div class="sheetfoot">The totals count trials. Source rows count stream checks. A load passes only if every repeat passes.
-    The highest passing load applies only to its tested settings. A local simulation uses a shared clock.
-    Live synchronization needs a shared pulse. Open the detailed report to review peaks and signal traces.</div></div>'''
+    Transit runs from push to read. Age starts at acquisition. Newest uses the last row of each read. Wait includes block assembly. Result age ends after processing.
+    A local simulation uses a shared clock. Open the detailed report for peak delays and corrections.</div></div>'''
 
 
 def standalone(runs):

@@ -1,5 +1,7 @@
 # Example campaign
 
+For the 64-channel experiments on blocking reads, latency, FIFO delays and online windows, see [delivery and processing](processing/README.md).
+
 [One-page PDF](test-summary.pdf) · [Offline summary](test-summary.html)
 
 The summary contains five measurement runs on one Linux x86-64 cloud host with a two-CPU quota. It excludes software regression tests and packaging checks. The host was shared during the sweep and the first repeat. The final repeat ran without the other bench jobs. Descriptive labels were added after collection to distinguish conditions. All measured samples, limits, timestamps and decisions were retained.

@@ -1,0 +1,41 @@
+{
+  "label": "Injected clock error",
+  "push_samples": 0,
+  "processing": {
+    "delay_ms": 0,
+    "block_samples": 1
+  },
+  "strict_timing": false,
+  "mode": "simulated",
+  "test": "stress",
+  "duration": 8,
+  "repeats": 2,
+  "senders": [
+    {
+      "name": "EEG",
+      "kind": "EEG",
+      "channels": 64,
+      "rate": 500,
+      "offset_s": 0,
+      "ppm": 500
+    }
+  ],
+  "real": [],
+  "sweep": {
+    "channels": [
+      64
+    ],
+    "rates": [
+      500
+    ],
+    "ppm": 500
+  },
+  "limits": {
+    "drift_ppm": 100,
+    "drift_ms": 2,
+    "latency_ms": 5,
+    "age_ms": 15,
+    "result_ms": 25,
+    "sync_ms": 5
+  }
+}

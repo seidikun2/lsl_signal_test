@@ -89,6 +89,8 @@ def build(dest, smoke):
             z.write(app, app.name)
             for name in ("README.txt", "network.md"):
                 z.write(ROOT / "docs" / name, name)
+            for profile in sorted((ROOT / "examples" / "processing").glob("*.json")):
+                z.write(profile, f"profiles/{profile.name}")
             for name, file in files.items():
                 z.write(file, f"licenses/{name}")
     print(archive)
