@@ -16,7 +16,8 @@
 </svg>
 <p><b>Delivery</b> runs from sending the chunk to reading it in the application. It includes waiting inside LSL. A live device needs a send time to measure it.</p>
 <p><b>Time to read</b> starts when the device records the sample. This is sometimes called sample age. A sample can wait for the rest of its chunk before it is sent.</p>
-<p><b>Time to result</b> includes the wait for processing and the calculation itself. For a sliding window, start the clock at the newest sample in that window.</p>
+<p><b>Time to result</b> includes the wait for processing and the calculation itself. For a sliding window, start the clock at the newest sample in that window. A 1 s history does not add 1 s to the result time. For ordered chunks, each sample has its own start time.</p>
+<p><b>Example</b> · The newest sample is 30 ms old at read. Waiting takes 2 ms and work takes 3 ms. The result is 35 ms old. A 25 ms target fails. A 500 ms target allows this delay. Neither target sets how often a new result is due.</p>
 <p><b>Processing time</b> is the work simulated per update, per sender. The measured time also includes reading the values, calculating their mean and any scheduling delays.</p>
 <svg viewBox="0 0 480 108" role="img" aria-label="Drift grows over time. A fixed separation between reference pulses shows an alignment error." style="width:100%;height:auto;margin:12px auto;display:block;max-width:680px">
  <g fill="#f6f7fc"><rect width="235" height="108" rx="12"/><rect x="245" width="235" height="108" rx="12"/></g>

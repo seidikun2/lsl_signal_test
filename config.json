@@ -141,6 +141,7 @@
     "drift_ppm": 100,
     "drift_ms": 2,
     "latency_ms": 5,
+    "freshness": false,
     "age_ms": 15,
     "result_ms": 25,
     "sync_ms": 5,

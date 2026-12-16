@@ -10,6 +10,9 @@ For a two-computer network test with --timed-broadcast or --broadcast, see netwo
 Select Synchronization or Stress test and press Start test.
 Time per update is simulated work in milliseconds for one sender. Try 1 5 10 for three tests.
 The timing diagram explains the measurements. The report compares targets with the first run and retry.
+Use Edit targets to change the read and result deadlines. The default uses 15 and 25 ms.
+Use 250 / 500 ms checks the newest sample at each read and the absolute peak for completed results.
+Reports > One-page summary updates the comparison for saved runs without changing their verdicts.
 To test a specific problem, open More settings and Simulate a problem.
 See reconstruction.md for examples and the changes tested on retry.
 

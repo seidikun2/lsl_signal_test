@@ -73,6 +73,9 @@ def validate(config):
     cfg.update(sweep=dict(channels=_grid(grid.get("channels", [32]), "Channels", 2048, True),
                           rates=_grid(grid.get("rates", [1000]), "Rates (Hz)", 100000)),
                limits={key: number(limits.get(key), f"Limit {key}", 0, 1e6) for key in LIMITS})
+    if type(limits.get("freshness", False)) is not bool:
+        raise ValueError("Choose how to check read and result times.")
+    cfg["limits"]["freshness"] = limits.get("freshness", False)
     processing = config.get("processing", {})
     if not isinstance(processing, dict) or type(config.get("strict_timing", False)) is not bool:
         raise ValueError("Check processing and peak timing settings.")

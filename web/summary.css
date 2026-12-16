@@ -112,3 +112,25 @@ body.brief>main,body:not(.brief)>#sheet,body:not(.brief)>.sheetbuttons{display:n
 .checkrow .late{background:#d45163}
 .checkrow span:last-child{color:#576681}
 @media screen and (max-width:640px){.checkrow{grid-template-columns:1.3fr 1fr 1fr;gap:6px;font-size:12px}.checkrow .meter{display:none}}
+.columns .bar.uncertain{background:#9e8d73}
+.columns.paired .column{gap:4px;min-width:0}
+.columns.paired .bar{width:min(50px,46%)}
+.columns .bar.after{background-image:repeating-linear-gradient(120deg,transparent 0 4px,#ffffff73 4px 7px)}
+.columns .bar.absent{height:0;min-height:0}
+#sheet table.delta{table-layout:auto;margin-bottom:8px;font-size:.94em}
+#sheet .delta :is(td,th){width:auto;padding:7px;white-space:nowrap;overflow-wrap:normal}
+#sheet .delta :first-child:is(td,th){white-space:normal}
+.delta small{display:block;color:#54617e;font-weight:450}
+.delta .over{color:#b62241}
+@media screen and (max-width:780px){
+ .columns.paired{min-width:calc(var(--n) * 90px)}
+ #sheet .delta tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));text-align:left}
+ #sheet .delta tr:first-child{display:none}
+ #sheet .delta td:first-child{grid-column:span 2;background:#f2f4f9}
+ .delta td[data-label]::before{display:block;content:attr(data-label);font-size:11px;color:#556684}
+}
+@media print{
+ #sheet table.delta{font-size:11px}
+ #sheet .delta :is(td,th){padding:4px}
+ .columns.paired i{font-size:9px}
+}

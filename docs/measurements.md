@@ -10,7 +10,8 @@ Keep five questions separate.
 | --- | --- | --- |
 | Is the source rate correct? | Fitted sampling rate, signed ppm, end and peak accumulated drift | Continuous acquisition timestamps in the source clock and a sample sequence |
 | Is delivery keeping up? | Read delay, sample age, longest delivery gap, received count | Time of each read and a reference in the same time domain |
-| Can the application keep up? | Wait change, unfinished samples, skipped updates and result age | Independent read, processing start and finish times |\n| Is the payload intact? | Missing indices, order, changed samples, maximum absolute error | Known values and sample indices |
+| Can the application keep up? | Wait change, unfinished samples, skipped updates and result age | Independent read, processing start and finish times |
+| Is the payload intact? | Missing indices, order, changed samples, maximum absolute error | Known values and sample indices |
 | Do different sources agree on time? | Simulated phase error or repeated shared pulse skew | Overlapping acquisition windows or an independent common event |
 
 **Baseline rule.** During measurement, do not smooth timestamps, introduce pacing pauses, flush backlogs or drop data to improve a result. In live mode the receiver discards the pre-test queue once after connection and clock setup. Capture begins after this step.
@@ -35,9 +36,22 @@ Local simulation uses one clock for scheduled sample acquisition, submission of 
 - **Age** starts at scheduled acquisition in simulation or at the clock-corrected source timestamp for a live stream. It includes waiting to fill a chunk. A late producer can increase age without an increase in transport delay.
 - **Clock mapping** uses the LSL offset at setup and refreshes the estimate during live acquisition. The app adds that offset once. Source drift is fitted in the original timestamp domain. A negative live age below −0.5 ms makes timing uncertain.
 - **Integrity** is exact in simulation only when every expected index arrives once in order and all channel values agree with the deterministic reference. The report plots a window of channel one. Checks cover every channel. Live mode has no transmitted reference, so exact loss and reconstruction remain unavailable.
-- **Continuity** fails on an empty stream or a delivery gap above the largest of 250 ms, four nominal periods and the age budget. This check also includes the edges of the capture window.
+- **Continuity** fails on an empty stream or a delivery gap above the larger of 250 ms and four nominal periods. Increasing a read or result target leaves this check intact. This check also includes the edges of the capture window.
 
-The p95 is computed over samples within each stream. A p95 pass permits individual excursions. Enable **Fail on any delay over budget** for a hard deadline. The report retains p95, maxima and exceedance counts under either rule. The first timed violation identifies an excursion of a criterion that failed the full trial. A rate fit over a whole trial has no single onset.
+The p95 is computed over samples within each stream. A p95 pass permits individual excursions. Enable **Fail if even one delay exceeds its limit** for a hard deadline. The report retains p95, maxima and exceedance counts under either rule. The first timed violation identifies an excursion of a criterion that failed the full trial. A rate fit over a whole trial has no single onset.
+
+### Reading the timing verdict
+
+The baseline is the complete first set of runs, before reconstruction. For each configuration, the chart takes the largest per-stream p95 across all repeats, or the largest peak under the peak rule. A single high repeat can set the height. The chart excludes skipped calculations. Each skipped step is counted and graded separately.
+
+With **Use 250 / 500 ms** (`limits.freshness=true`), the read score is the largest absolute difference between the read time and the corrected final sample time in each nonempty group. The result score is the largest absolute difference between completion and the corresponding acquisition time. For a window this is the last sample used, for ordered chunks it is each completed row. The preset does not change processing, suppress raw timestamp warnings or enable smoothing. It does not simulate ongoing watchdog checks between reads or the downstream display. Transport and synthetic timestamp error retain their own p95 or peak rule.
+
+In `metrics.csv`, `age_ms`, `newest_age_ms` and `result_ms` always hold signed p95 values. The `*_max_ms` columns hold signed maxima. The `*_checked_ms` columns give the actual scores for comparison with the limits. `*_over` counts individual violations under the selected rule. A dash or empty field means unavailable. `delta_*` is retry minus baseline for the same run number and stream. Summary differences subtract the two worst values for that setting, which may come from different repeats. A new recording can change for several reasons.
+
+- `read_to_result_ms` is p95 of completion minus receiver read time for the same finished rows. It includes local waiting and work and uses only the receiver clock. Adding or subtracting separate percentiles generally gives the wrong answer.
+- `late_at_read` counts completed results whose input was already older than the result limit at read time. Check sender batching, clock mapping and delivery before blaming the worker.
+- `steps_in_same_read` counts additional scheduled windows that became due in one delivery. The latest-window consumer can process at most one of them. A larger skipped count suggests that other steps also elapsed before processing. Check worker load and scheduling. A read may combine multiple sender chunks.
+- `repeats`, `regressions` and `gaps` in stream rows count identical stamps, backward stamps and long source intervals. A gap above 1.5 sample periods is evidence of irregular timing. A sequence counter is needed to distinguish loss from timestamp errors.
 
 ### Receiver and application workload
 

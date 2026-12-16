@@ -100,6 +100,7 @@ dialog::backdrop{background:#151b3566;backdrop-filter:blur(3px)}dialog .cardhead
 .layout{grid-template-columns:320px minmax(0,1fr)}
 .plan{border-top:1px solid var(--line);margin:22px 0 16px;padding-top:18px}
 .plan p,#defaults,#explain{font-size:12px}
+#editTargets{justify-self:start;min-height:0;padding:0;color:var(--deep);font-size:12px;white-space:normal;text-align:left}
 #defaults,#explain{min-height:0;padding:0;color:var(--deep)}
 #workRow{display:flex;align-items:center;gap:22px}
 #delayField{flex:0 0 32%}

@@ -41,6 +41,14 @@ The launcher installs packages into `.venv-bench`. For the VS Code Run button, u
 
 A range like `20:25:1` tests 20 through 25 ms in steps of 1 ms. The sweep runs each combination separately. The report keeps two parameters fixed while comparing the third. It flags a higher point passing after a failure. Only the measured points are known.
 
+### What does the time limit allow?
+
+Click **Edit targets** under **Processing**. The default compares the 95th percentile (p95) with 15 ms from recording to reading each sample and 25 ms from recording to finishing the result. For a sliding window, the result clock starts at its newest sample. The 25 ms already includes delivery, waiting and work. An update every 50 ms is a separate requirement.
+
+**Use 250 / 500 ms** checks the absolute time difference at the newest sample of each read and every completed result. Both targets are editable. This only changes acceptance criteria. Clock quality, continuity, skipped updates and send-to-read time on timed sources remain independent checks. **Use 15 / 25 ms** restores all-sample read checks. The separate peak checkbox still applies.
+
+Read the solid bar as baseline and the striped bar as a separate recording. The plot uses the worst per-stream statistic across repeats. In **Baseline → retry**, a negative change means a shorter delay or fewer skipped updates. Open the numeric section for large sweeps. Without a send timestamp, only the time since recording is known. See [the measurement guide](docs/measurements.md).
+
 For a specific fault, open **More settings → Simulate a problem**. Choose a question and load its example. **Restore default settings** clears the injected faults. See [the examples and retry methods](docs/reconstruction.md).
 
 <details>
@@ -89,6 +97,8 @@ python main.py --run --config examples/known-drift.json --out results/drift
 python main.py --summary results/baseline results/drift --out results/combined
 python main.py --no-browser --port 3030
 ```
+
+To update the one-page layout for a saved run, select that run in **Reports → One-page summary**. For an export containing just the complete `metrics.csv` and original `config.json`, put the two files in the same folder and run `sh start.sh --summary path/to/folder --out results/review`. Use an unused output folder. The saved verdicts stay unchanged. Original sample times cannot be recovered from aggregated data.
 
 The drift and capacity examples intentionally stress the configured limits. CLI exit codes from Python and the executable are 0 for direct pass or recovery, 1 for fail, 2 for invalid usage, 3 for inconclusive and 130 for interruption. Use an empty target with `--run`. The app indexes automatically named result folders. Custom CLI paths can be opened directly or combined with `--summary`.
 

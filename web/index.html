@@ -56,6 +56,7 @@
             <label id="delayField"><span id="costName">Time per update (ms)</span><input id="delay" placeholder="1 5 10"></label>
             <div><p id="loadHint"></p><p id="rangeHint">Enter one time or several, such as <b>1 5 10</b>.</p></div>
           </div>
+          <button type="button" class="plain" id="editTargets"></button>
           <label class="strict"><input id="retry" type="checkbox">Try a fix automatically if a test fails</label>
         </div>
       </section>
@@ -76,10 +77,19 @@
             <label id="batchField">Samples per chunk on retry (0 keeps the same size)<input id="batch" type="number" min="0"></label>
             <label>Test name (optional)<input id="label" maxlength="48"></label>
             <details id="criteria"><summary>What counts as a pass?<i data-icon="down"></i></summary>
-              <p>These are the largest acceptable values. A millisecond (ms) is one thousandth of a second.</p>
+              <label>Read and result checks
+                <select id="timingRule">
+                  <option value="all">All samples at read</option>
+                  <option value="fresh">Newest sample at read · absolute peaks</option>
+                </select>
+              </label>
+              <p id="ruleHint"></p>
+              <div class="inline"><button type="button" id="freshPreset" class="compact">Use 250 / 500 ms</button>
+              <button type="button" id="benchPreset" class="compact">Use 15 / 25 ms</button></div>
+              <p>First number = time to read. Second = total time to finish, including the read. Both are editable.</p>
               <div id="limits"></div>
-              <label class="strict"><input type="checkbox" id="strict">Fail if even one delay exceeds its limit</label>
-              <p>By default at least 95% of observations should meet each delay target. Missing samples and skipped updates always fail.</p>
+              <label class="strict"><input type="checkbox" id="strict">Use peaks for all other delay checks</label>
+              <p>Changing the limits only changes the verdict. Missing samples, invalid time stamps and skipped updates still fail. Send to read needs a sender time stamp.</p>
             </details>
             <details><summary>LSL settings<i data-icon="down"></i></summary>
               <div class="pair">

@@ -124,6 +124,7 @@ def _stream(s, simulated, limits, strict_timing=False):
     resolution = _clock_resolution(s)
     steps = np.diff(stamps)
     r.update(repeats=int((steps == 0).sum()), regressions=int((steps < 0).sum()))
+    freshness = limits.get("freshness", False)
     ordered = np.isfinite(stamps).all() and not (steps <= 0).any()
     if not n:
         issue("No samples received.")
@@ -137,14 +138,17 @@ def _stream(s, simulated, limits, strict_timing=False):
         # A rare pause can be invisible in P95 even if a queue then catches up.
         gaps = np.diff(np.r_[s["start"], received, s["start"] + s["duration"]])
         r["max_silence_ms"] = float(gaps.max() * 1000)
-        allowance = max(.25, 4 / rate, limits["age_ms"] / 1000)
+        allowance = max(.25, 4 / rate)
         prolonged = gaps > allowance + resolution
         if n and prolonged.any():
             after = int(prolonged.argmax())
             when = received[after - 1] - s["start"] if after else 0
             issue("Prolonged gap between deliveries.", when + allowance)
-    if not simulated and (not np.isfinite(local).all() or (np.diff(local) <= 0).any()):
-        issue("Clock correction is unavailable or produces out-of-order timestamps.", status="unknown")
+    if not simulated:
+        if not np.isfinite(s["correction"]).all():
+            issue("Clock correction is unavailable.", status="unknown")
+        elif ordered and (np.diff(local) <= 0).any():
+            issue("Clock correction produced out-of-order timestamps.", status="unknown")
 
     t = clock - (s["start"] if simulated or not n else stamps[0])
     can_fit = ordered and n >= 3
@@ -204,7 +208,7 @@ def _stream(s, simulated, limits, strict_timing=False):
         if excess.any():
             issue("Accumulated drift exceeds the limit.", t[excess.argmax()])
 
-    def grade_delay(values, key, title):
+    def grade_delay(values, key, title, endpoints=None):
         measured = values[np.isfinite(values)]
         if not len(measured):
             return
@@ -213,13 +217,24 @@ def _stream(s, simulated, limits, strict_timing=False):
         if measured.min() < (-0.001 if simulated else -0.5):
             issue(title + " is negative. Check clock alignment.",
                   t[np.nanargmin(values)], "fail" if simulated else "unknown")
+        # Keep the original signed distributions even when a different rule is graded.
+        fresh = freshness and key in ("age", "result")
+        checked = np.abs(values) if fresh else values
+        if fresh and endpoints is not None:
+            checked = checked[endpoints]
+            title = "Sample age at the end of a read"
+        peak = strict_timing or fresh
+        score = float(np.nanmax(checked)) if peak else r[key + "_ms"]
+        r[key + "_checked_ms"] = score
         limit = limits.get(key + "_ms", 25) + resolution * 1000
-        over = values > limit
+        over = checked > limit
         r[key + "_over"] = int(over.sum())
-        if r[key + "_ms"] > limit:
-            issue(title + " p95 exceeds the limit.", t[over.argmax()])
-        elif strict_timing and over.any():
-            issue(title + " peak exceeds the limit.", t[over.argmax()])
+        if score > limit:
+            first = over.argmax()
+            if fresh and endpoints is not None:
+                first = endpoints[first]
+            rule = "absolute peak" if fresh else "peak" if peak else "p95"
+            issue(f"{title} {rule} exceeds the limit.", t[first])
 
     r.update(push_samples=s.get("push_samples"), push_count=None,
              timed=bool(s.get("timed")), sender_wait_ms=None,
@@ -240,13 +255,18 @@ def _stream(s, simulated, limits, strict_timing=False):
              newest_max_ms=None, read_size=None, window_samples=s.get("window_samples", 0),
              step_samples=s.get("step_samples"), updates=None, update_period_ms=None, skipped=None, update_pending=None)
     age = latency = waiting = result_age = service = None
-    if n and np.isfinite(received).all() and np.isfinite(local).all():
-        age = (received - local) * 1000
-        grade_delay(age, "age", "Sample age")
+    if n and np.isfinite(received).all():
         # A read stamps every returned row with the same application clock.
         ends = np.flatnonzero(np.r_[np.diff(received) != 0, True])
-        r.update(read_count=len(ends), read_size=float(np.median(np.diff(np.r_[-1, ends]))),
-                 newest_age_ms=float(np.percentile(age[ends], 95)), newest_max_ms=float(age[ends].max()))
+        r.update(read_count=len(ends), read_size=float(np.median(np.diff(np.r_[-1, ends]))))
+        if np.isfinite(local).all():
+            age = (received - local) * 1000
+            grade_delay(age, "age", "Sample age", ends)
+            r.update(newest_age_ms=float(np.percentile(age[ends], 95)), newest_max_ms=float(age[ends].max()))
+        if latest and r["step_samples"]:
+            # The latest-window consumer can emit at most one update per delivery.
+            due = np.maximum(0, 1 + (ends + 1 - r["window_samples"]) // r["step_samples"])
+            r["steps_in_same_read"] = int(np.maximum(0, np.diff(due, prepend=0) - 1).sum())
     if simulated or s.get("timed"):
         pushed = np.asarray(s["pushed"], dtype=float)
         if not np.isfinite(pushed).all():
@@ -300,7 +320,10 @@ def _stream(s, simulated, limits, strict_timing=False):
             if len(waits) >= 10:
                 width = len(waits) // 10
                 r["queue_growth_ms"] = float(np.median(waits[-width:]) - np.median(waits[:width]))
+            r["read_to_result_ms"] = float(np.percentile((finished[done] - received[done]) * 1000, 95))
             if age is not None:
+                deadline_ms = limits.get("result_ms", 25) + resolution * 1000
+                r["late_at_read"] = int((age[done] > deadline_ms).sum())
                 result_age = np.where(done, (finished - local) * 1000, np.nan)
                 grade_delay(result_age, "result", "Result age")
 

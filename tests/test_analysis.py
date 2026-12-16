@@ -286,3 +286,73 @@ def test_online_uses_only_window_endpoints_and_counts_skips_separately():
     assert trial(s)["status"] == "pass"
     s["processing_start"][:] = np.nan
     assert trial(s)["status"] == "unknown"
+
+
+def test_freshness_uses_read_endpoints_but_keeps_all_row_statistics():
+    s = capture(500, duration=1)
+    s["received"] = np.repeat(s["received"][49::50], 50)
+    ordinary, = trial(s, simulated=False)["streams"]
+    assert ordinary["status"] == "fail"
+    fresh, = trial(s, simulated=False, freshness=True)["streams"]
+    assert fresh["status"] == "pass"
+    assert fresh["age_checked_ms"] == pytest.approx(6)
+    assert fresh["age_ms"] == ordinary["age_ms"] > 90
+    assert fresh["age_over"] == 0
+    s["received"][-50:] += .25
+    late, = trial(s, simulated=False, freshness=True, age_ms=250)["streams"]
+    assert late["age_over"] == 1
+    assert late["first_violation_s"] == pytest.approx(.998)
+
+
+def test_freshness_checks_absolute_extremes_without_moving_time_stamps():
+    s = capture()
+    s["correction"][-1] += .3  # last stamp is in the future
+    row, = trial(s, simulated=False, freshness=True, age_ms=250)["streams"]
+    assert row["age_checked_ms"] == pytest.approx(294)
+    assert row["status"] == "fail" and row["age_over"] == 1
+    assert row["age_max_ms"] == pytest.approx(6)
+
+
+def test_fresh_result_peak_and_receiver_time_are_independent():
+    s = capture()
+    s.update(window_samples=500, step_samples=50, skipped=0, update_pending=False)
+    s["processing_start"] = np.full(len(s["received"]), np.nan)
+    s["processing_start"][499::50] = s["received"][499::50] + .003
+    s["processing_end"] = s["processing_start"] + .01
+    s["processing_end"][-1] += .49
+    row, = trial(s, simulated=False, freshness=True, age_ms=250, result_ms=500)["streams"]
+    assert row["status"] == "fail" and row["result_over"] == 1
+    assert row["result_ms"] == pytest.approx(19)
+    assert row["result_checked_ms"] == pytest.approx(509)
+    assert row["read_to_result_ms"] == pytest.approx(13)
+    assert row["late_at_read"] == 0
+    assert row["steps_in_same_read"] == 0
+    assert trial(s, simulated=False, freshness=True, result_ms=509)["status"] == "pass"
+
+
+def test_skips_can_be_forced_by_arrivals_even_with_a_fast_worker():
+    s = capture(500, duration=2)
+    s["received"] = np.repeat(s["received"][49::50], 50)
+    s.update(window_samples=500, step_samples=25, skipped=10, update_pending=False)
+    s["processing_start"] = np.full(1000, np.nan)
+    s["processing_start"][499::50] = s["received"][499::50]
+    s["processing_end"] = s["processing_start"] + .001
+    row, = trial(s, simulated=False, freshness=True, age_ms=250, result_ms=500)["streams"]
+    assert row["status"] == "fail"
+    assert row["steps_in_same_read"] == row["skipped"] == 10
+    assert row["updates"] == 11 and row["result_over"] == row["age_over"] == 0
+    late, = trial(s, simulated=False, freshness=True, result_ms=5)["streams"]
+    assert late["late_at_read"] == late["result_over"] == 11
+
+
+def test_source_order_failure_is_distinct_from_clock_correction_and_silence():
+    s = capture()
+    s["timestamps"][2] = s["timestamps"][1]
+    row, = trial(s, simulated=False, freshness=True, age_ms=1000)["streams"]
+    assert row["status"] == "fail" and row["repeats"] == 1 and row["drift_ms"] is None
+    assert not any("Clock correction" in reason for reason in row["issues"])
+    s = capture()
+    s["received"][2000:] += .35
+    row, = trial(s, simulated=False, freshness=True, age_ms=1000)["streams"]
+    assert row["age_over"] == 0 and row["status"] == "fail"
+    assert "Prolonged gap between deliveries." in row["issues"]

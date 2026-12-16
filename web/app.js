@@ -199,7 +199,33 @@ function parseRange(text, kind) {
       kind==='channels'&&!Number.isInteger(v)))throw Error('Check the values for '+kind+'.');
   return [...new Set(values)].sort((a,b)=>a-b);
 }
+function showTargets(){
+  const l=cfg.limits, fresh=l.freshness;
+  const target=n=>Number.isFinite(n)?number(n)+' ms':'—';
+  const result=$('#workMode').value==='read'?'':' · result '+target(l.result_ms);
+  const rule=fresh?'newest peak':cfg.strict_timing?'peak':'p95';
+  $('#editTargets').textContent=`Edit targets · ${rule} · read ${target(l.age_ms)}${result}`;
+  $('#timingRule').value=fresh?'fresh':'all';
+  $('#ruleHint').textContent=fresh?
+    'Check the last sample of every read and every completed result. Both early and late times count.':
+    'Check all samples at read and all completed results. The default compares the 95th percentile (p95) with each target.';
+  $('#strict').parentElement.lastChild.textContent=fresh?'Use peaks for other delays too':'Fail if even one delay exceeds its limit';
+}
+$('#editTargets').onclick=()=>{
+  $('#advanced').open=$('#criteria').open=true;
+  $('#timingRule').focus();
+  $('#criteria').scrollIntoView({block:'center'});
+};
+$('#timingRule').onchange=e=>{cfg.limits.freshness=e.target.value==='fresh';showTargets()};
+function preset(freshness,age_ms,result_ms){
+  Object.assign(cfg.limits,{freshness,age_ms,result_ms});
+  for(const field of $('#limits').querySelectorAll('input'))field.value=cfg.limits[field.dataset.limit];
+  showTargets();
+}
+$('#freshPreset').onclick=()=>preset(true,250,500);
+$('#benchPreset').onclick=()=>preset(false,15,25);
 function updatePlan(){
+  showTargets();
   const p=cfg.processing, method=$('#workMode').value, windowed=method==='window', read=method==='read';
   const byTime=windowed&&!p.window_samples;
   $('#workFields').hidden=read;
@@ -293,10 +319,10 @@ function render(){
   $('#retry').checked=cfg.recovery.enabled;
   $('#retry').onchange=e=>{cfg.recovery.enabled=e.target.checked;updatePlan()};
   $('#strict').checked=cfg.strict_timing;
-  $('#strict').onchange=e=>cfg.strict_timing=e.target.checked;
+  $('#strict').onchange=e=>{cfg.strict_timing=e.target.checked;showTargets()};
   const labels={latency_ms:'Send to read (ms)',age_ms:'Record to read (ms)',result_ms:'Record to result (ms)',drift_ms:'Accumulated drift (ms)',drift_ppm:'Sampling rate error (ppm)',sync_ms:'Gap between signals (ms)',timestamp_ms:'Time stamp error (ms)'};
   $('#limits').innerHTML=Object.entries(labels).filter(([k])=>!(k==='sync_ms'&&stress()||k==='timestamp_ms'&&!mode())).map(([k,label])=>`<label>${label}<input type="number" step="any" min="0" data-limit="${k}" value="${cfg.limits[k]}"></label>`).join('');
-  $('#limits').querySelectorAll('input').forEach(el=>el.oninput=()=>cfg.limits[el.dataset.limit]=el.valueAsNumber);
+  $('#limits').querySelectorAll('input').forEach(el=>el.oninput=()=>{cfg.limits[el.dataset.limit]=el.valueAsNumber;showTargets()});
   processingControls();
   observer.disconnect();
   if(!stress()){

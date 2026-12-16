@@ -37,7 +37,7 @@ function showRun(){
   $('#setup').textContent=describeRun(c);
   $('#stream').onchange=()=>{
     const i=+$('#stream').value;
-    const s=a[i], r=b[i];
+    const s=a[i], r=b.find(v=>v.name===names[i]);
     const finding=$('#comparison');
     finding.replaceChildren(text('h3','First run · '+label[c.status]));
     if(c.error)finding.append(text('p',c.error));
@@ -80,18 +80,43 @@ function showRun(){
 function showMeasures(s,r,c,retry){
   const q=D.strict_timing?'_max_ms':'_ms';
   const lines=[];
-  function row(name,goal,v,w,format=ms){
+  function row(name,goal,v,w,format=ms,limit=null){
     if(v==null&&w==null)return;
     const tr=document.createElement('tr');
-    tr.append(...[name,goal,format(v),format(w)].map(t=>text('td',t)));
+    let change='—';
+    if(Number.isFinite(v)&&Number.isFinite(w)){
+      const delta=w-v;
+      change=delta===0?'No change':(delta>0?'+':'−')+(Math.abs(delta)<.001?'<0.001':format(Math.abs(delta)));
+    }
+    tr.append(...[name,goal,format(v),format(w),change].map(t=>text('td',t)));
+    if(limit!=null){
+      if(v>limit)tr.cells[2].className='over';
+      if(w>limit)tr.cells[3].className='over';
+    }
     lines.push(tr);
   }
   const count=v=>fmt(v),max=v=>'≤ '+ms(v);
   for(const [key,name] of [['latency','Send to read'],['age','Record to read'],['result','Record to result'],['timestamp','Time stamp error']]){
-    row(name,max(L[key+'_ms']),s?.[key+q],r?.[key+q]);
-    if(!D.strict_timing&&(s?.[key+'_over']||r?.[key+'_over']))
-      row(name+' · slowest','For reference',s?.[key+'_max_ms'],r?.[key+'_max_ms']);
+    const fresh=L.freshness&&(key==='age'||key==='result');
+    const score=v=>v?.[key+'_checked_ms']??v?.[key+q];
+    const label=fresh&&key==='age'?'Newest sample to read':name;
+    const rule=fresh?'absolute peak':D.strict_timing?'peak':'p95';
+    row(label+' · '+rule,max(L[key+'_ms']),score(s),score(r),ms,L[key+'_ms']);
+    if(fresh||D.strict_timing)
+      row(name+' · p95','For reference',s?.[key+'_ms'],r?.[key+'_ms']);
+    if(!D.strict_timing&&!fresh)
+      row(name+' · peak','For reference',s?.[key+'_max_ms'],r?.[key+'_max_ms']);
+    if(key==='age'){
+      row('Newest sample to read · p95','For reference',s?.newest_age_ms,r?.newest_age_ms);
+      if(!fresh)row('Newest sample to read · peak','For reference',s?.newest_max_ms,r?.newest_max_ms);
+    }
   }
+  row('Read to result · p95','For reference',s?.read_to_result_ms,r?.read_to_result_ms);
+  row('Already late at read','Completed results',s?.late_at_read,r?.late_at_read,count);
+  row('Longest silence','For reference',s?.max_silence_ms,r?.max_silence_ms);
+  row('Samples per read (median)','For reference',s?.read_size,r?.read_size,count);
+  row('Samples per update step','Plan',s?.step_samples,r?.step_samples,count);
+  row('Extra update steps in one read','For reference',s?.steps_in_same_read,r?.steps_in_same_read,count);
   row('Processing per update','Simulated '+ms(c.processing.delay_ms),s?.processing_ms,r?.processing_ms);
   row('Waiting for work','For reference',s?.queue_ms,r?.queue_ms);
   row('Update interval (median)',c.processing.step_ms?ms(c.processing.step_ms):'For reference',s?.update_period_ms,r?.update_period_ms);
@@ -100,16 +125,23 @@ function showMeasures(s,r,c,retry){
   row('Accumulated drift',max(L.drift_ms),s?.peak_drift_ms,r?.peak_drift_ms);
   row('Largest gap between signals',max(L.sync_ms),c.sync.max_ms,retry?.sync.max_ms);
   if(!sim)row('Upper bound from sample spacing',max(L.sync_ms),c.sync.upper_ms,retry?.sync.upper_ms);
-  for(const [key,name] of [['missing','Missing samples'],['mismatches','Changed samples'],['skipped','Skipped updates'],['unfinished','Unfinished samples'],['rejected','Rejected samples']])
-    row(name,'0',s?.[key],r?.[key],count);
+  for(const [key,name] of [['missing','Missing samples'],['mismatches','Changed samples'],['repeats','Repeated time stamps'],['regressions','Backward time stamps'],['gaps','Long sample intervals'],['skipped','Skipped updates'],['unfinished','Unfinished samples'],['rejected','Rejected samples']])
+    row(name,'0',s?.[key],r?.[key],count,0);
   row('Processor use (% of one core)',D.recovery.cpu_percent?'≤ '+fmt(D.recovery.cpu_percent):'For reference',c.cpu_percent,retry?.cpu_percent,count);
   const box=$('#measurements');
-  box.innerHTML='<div class="scroll"><table><thead><tr><th>Measurement</th><th>Target</th><th>First run</th><th>Retry</th></tr></thead><tbody></tbody></table></div>';
+  box.innerHTML='<div class="scroll"><table><thead><tr><th>Measurement</th><th>Target</th><th>First run</th><th>Retry</th><th>Change</th></tr></thead><tbody></tbody></table></div>';
   box.querySelector('tbody').append(...lines);
-  box.append(text('p',D.strict_timing?'Delay checks use the slowest observation.':'Delay checks use the 95th percentile. A few slower results can still occur. Drift and alignment use the largest difference.'));
+  if(!sim&&(s&&!s.timed||r&&!r.timed))box.prepend(text('p','Send to read is unavailable without a send time stamp. Record to read includes device buffering. Network time alone is unknown.'));
+  if(retry)box.append(text('p','Change = retry minus first run. A negative time means a shorter delay. Each run captured new data.'));
+  if(s?.skipped||r?.skipped)box.append(text('p','A single read can cross two update steps. The latest-window worker uses only the newest window. Skipping a calculation does not prove that samples were lost.'));
+  if(L.freshness)box.append(text('p','Both early and late times count. Read checks use the final sample of each group. All completed results are checked separately.'));
+  box.append(text('p','The p95 is the 95th percentile. Peak is the largest observation. Read to result measures waiting and work on the receiver clock, even when device time stamps are unreliable.'));
   const notes=$('#notes');
   notes.replaceChildren(text('p',`First run used a maximum read wait of ${ms(c.processing.pull_timeout_ms)} and ${c.processing.pull_max_samples||'an automatic limit on'} samples per read. ${sim?'Sender grouped '+(s?.push_samples||'an automatic number of')+' samples per push.':'Device settings are controlled by the external sender.'}`));
   if(retry)notes.append(text('p','Retry methods · '+retry.methods.join(' · ')));
+  if(!sim&&r)notes.append(text('p','LSL clock correction applied once per sample. '+
+    (r.reconnect?'Reconnection enabled. ':'Reconnection disabled. ')+
+    (r.smooth?'Time smoothing enabled.':'Time smoothing disabled.')));
   for(const [title,v,k] of [['First run',s,c],['Retry',r,retry]]){
     if(!v)continue;
     notes.append(text('p',title+' · '+[

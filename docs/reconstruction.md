@@ -4,7 +4,7 @@ Choose a question under **More settings → Simulate a problem**, click **Load e
 
 ## Start with a window
 
-Choose **Process a sliding window**. A 500 Hz stream delivers 500 samples per channel in one second. Every 25 new samples, the worker takes the latest 500 and runs one job. The schedule stays anchored to the first full window. If two updates become due while the worker is busy, the worker takes the newest window and counts the skipped update.
+Choose **Update the latest window**. A 500 Hz stream delivers 500 samples per channel in one second. Every 25 new samples, the worker takes the latest 500 and runs one job. The schedule stays anchored to the first full window. If two updates become due while the worker is busy, the worker takes the newest window and counts the skipped update.
 
 | Control | What to enter |
 | --- | --- |
@@ -15,6 +15,12 @@ Choose **Process a sliding window**. A 500 Hz stream delivers 500 samples per ch
 The window can span many LSL pushes and reads. The worker computes a mean on real received rows and waits for the specified elapsed time. All sources share one worker. This measures timing pressure. A CPU-intensive algorithm, disk writes and driver contention need their own validation.
 
 Choose **Process every chunk in order** when every block must finish. Choose **Receive only** to measure delivery independently. Leave transport settings under **More settings** unchanged for the first run.
+
+## Compare delivery before and after a retry
+
+**Edit targets** changes the pass criteria. With the standard 15 / 25 ms settings, the read check covers every sample and the result check starts at the end of the window. **Use 250 / 500 ms** checks absolute peaks at the last sample of each read and at each completed result. A larger limit allows older data. The work, update step and integrity checks stay the same.
+
+The comparison uses the worst delay statistic across repeats. Expand the measurements for the change in each run. **Send to read** requires a send timestamp. **Record to read** also includes device buffering. **Read to result** uses only the receiver clock. If device timestamps go backward, verify them with a counter before interpreting end-to-end timing. Smaller sender chunks can reduce skipped updates when one read already spans several steps.
 
 ## Read the map
 

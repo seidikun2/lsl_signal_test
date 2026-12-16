@@ -220,3 +220,57 @@ def test_visual_overview_also_works_without_retries(tmp_path, monkeypatch):
     html = (tmp_path / "summary.html").read_text(encoding="utf-8")
     assert 'class="visual"' in html and '<details class="numeric">' in html
     assert "Reduce work per chunk" in html
+
+
+def test_live_retry_preserves_thresholds_and_prints_paired_differences(tmp_path, monkeypatch):
+    cfg = lesson("window")
+    cfg.update(mode="real", test="sync", real=cfg["senders"][:1], repeats=1)
+    cfg["limits"].update(freshness=True, age_ms=250, result_ms=500)
+    cfg = validate(cfg)
+
+    def measure(config, specs, cancel, progress):
+        assert config["limits"] == cfg["limits"]
+        retry = specs[0]["retry"]
+        case = fake_case(specs[0], "fail")
+        case["streams"][0].update(latency_ms=None, age_ms=64 if retry else 60,
+            age_checked_ms=44 if retry else 40, result_checked_ms=55 if retry else 60,
+            skipped=3 if retry else 5, issues=["Source timestamps are invalid, repeated or out of order."])
+        return case
+
+    monkeypatch.setattr(bench, "run_case", measure)
+    data = bench.execute(cfg, tmp_path, threading.Event(), lambda *_: None)
+    point, = data["operating_points"]
+    assert point["cause"] == "Source time stamps"
+    assert point["before"]["age"] == 40 and point["after"]["result"] == 55
+    assert point["level"] == "fail"
+    page = (tmp_path/"summary.html").read_text(encoding="utf-8")
+    assert "Send to read unavailable" in page and "Invalid sample times" in page
+    assert "40 → 44" in page and "+4" in page and "60 → 55" in page and "−5" in page
+    assert "≤ 500 ms" in page and "≤ 250 ms" in page and "Newest → read" in page
+    with (tmp_path/"metrics.csv").open(encoding="utf-8-sig") as file:
+        first, retry = csv.DictReader(file)
+    assert not first["delta_age_ms"] and not retry["delta_latency_ms"]
+    assert float(retry["delta_result_checked_ms"]) == -5
+    assert float(retry["delta_age_checked_ms"]) == 4
+    assert int(retry["delta_skipped"]) == -2
+
+    from summary import load_run
+    folder = tmp_path / "csv_only"
+    folder.mkdir()
+    for name in ("config.json", "metrics.csv"):
+        (folder/name).write_bytes((tmp_path/name).read_bytes())
+    summary = standalone([load_run(folder)])
+    assert "Saved CSV" in summary and "60 → 55" in summary and "Invalid sample times" in summary
+    path = folder / "metrics.csv"
+    path.write_bytes(b"".join(path.read_bytes().splitlines(keepends=True)[:-1]))
+    with pytest.raises(ValueError, match="complete metrics.csv"):
+        load_run(folder)
+
+
+def test_timing_rule_is_explicit_and_backward_compatible():
+    cfg = read_config()
+    del cfg["limits"]["freshness"]
+    assert validate(cfg)["limits"]["freshness"] is False
+    cfg["limits"]["freshness"] = "false"
+    with pytest.raises(ValueError):
+        validate(cfg)

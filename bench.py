@@ -178,6 +178,9 @@ def export(directory, data):
     head, tail = html.split("<!--SHEET-->")
     html = head + summary.sheet([overview]) + tail.replace("/*DATA*/", raw.replace("<", "\\u003c"))
     _write(directory / "report.html", html)
+    compared = ("latency_ms", "age_ms", "newest_age_ms", "result_ms", "read_to_result_ms",
+                "latency_checked_ms", "age_checked_ms", "result_checked_ms", "skipped")
+    original = {(c["number"], s["name"]): s for c in data["cases"] for s in c["streams"]}
     columns = ["number", "status", "name", "channels", "rate", "rate_hz", "count", "sent",
                "missing", "drift_ppm", "drift_ms", "peak_drift_ms", "latency_ms", "age_ms",
                "age_max_ms", "latency_max_ms", "max_silence_ms", "jitter_ms", "max_error",
@@ -189,7 +192,10 @@ def export(directory, data):
                "mismatches", "reconstructed", "sync_max_ms", "sync_status", "trial_status",
                "first_violation_s", "issues", "phase", "qualification", "methods", "cpu_percent",
                "cpu_over", "drain_ms", "buffer_peak", "injected_loss", "native_ms", "link_ms", "skew_ms", "timestamp_ms",
-               "timestamp_max_ms", "timestamp_over", "smooth", "reconnect", "pull_timeout_ms", "block_samples", "work_ms"]
+               "timestamp_max_ms", "timestamp_over", "smooth", "reconnect", "pull_timeout_ms", "block_samples", "work_ms",
+               "latency_checked_ms", "age_checked_ms", "result_checked_ms", "read_to_result_ms", "late_at_read",
+               "gaps", "repeats", "regressions", "steps_in_same_read", "cleanup"]
+    columns.extend("delta_" + key for key in compared)
     with (directory / "metrics.csv").open("w", newline="", encoding="utf-8-sig") as file:
         csvout = csv.writer(file)
         csvout.writerow(columns)
@@ -205,7 +211,12 @@ def export(directory, data):
                            cpu_over=case.get("cpu_over"), drain_ms=case.get("drain_ms"),
                            pull_timeout_ms=policy.get("pull_timeout_ms"), block_samples=policy.get("block_samples"),
                            window_ms=policy.get("window_ms"), step_ms=policy.get("step_ms"))
-                row.update(stream)
+                row.update(stream, cleanup=case.get("cleanup"))
+                if row["phase"] == "reconstruction":
+                    prior = original.get((case["number"], stream.get("name")), {})
+                    for key in compared:
+                        if prior.get(key) is not None and stream.get(key) is not None:
+                            row["delta_" + key] = stream[key] - prior[key]
                 row["issues"] = case.get("error") or " | ".join(stream.get("issues", []))
                 def safe(value):
                     if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
@@ -249,6 +260,8 @@ def execute(cfg, directory: Path, cancel, update):
         if trial is None:
             cancel.set()
             return
+        if retry and any(s.get("reconnect") for s in trial["streams"]):
+            methods = [*methods, "StreamInlet(recover=True) for sources with a stable ID"]
         trial.update(number=number, channels=specs[0]["channels"], rate=specs[0]["rate"],
                      phase=phase.lower(), methods=methods or [], processing=policy,
                      load=sum(s["channels"] * s["rate"] for s in specs),

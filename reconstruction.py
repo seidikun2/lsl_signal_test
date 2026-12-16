@@ -29,7 +29,7 @@ def retry_plan(cfg, specs, cases):
         methods.append(f'Application FIFO batching from {policy["block_samples"]} to {batch} rows per job')
         policy["block_samples"] = batch
     if cfg["mode"] == "real":
-        methods.append("StreamInlet(recover=True) for sources with a stable ID, time_correction() applied once per timestamp")
+        methods.append("time_correction() applied once per timestamp in both recordings")
     elif any(s.get("jitter_periods") for s in specs):
         methods.append("proc_dejitter | proc_monotonize on the new regular inlet")
     return policy, methods
@@ -45,6 +45,11 @@ def evidence(cases, strict):
     suffix = "_max_ms" if strict else "_ms"
     rows = [s for c in cases for s in c["streams"]]
     maxima = {k: worst(cases, k + suffix) for k in ("age", "latency", "result", "timestamp")}
+    # Older saved trials have only the signed p95 and peak columns.
+    for key in ("age", "result"):
+        score = worst(cases, key + "_checked_ms")
+        if score is not None:
+            maxima[key] = score
     for k in ("cpu_percent", "drain_ms"):
         maxima[k] = max((c[k] for c in cases if c.get(k) is not None), default=None)
     maxima.update(drift=worst(cases, "peak_drift_ms"),
@@ -67,12 +72,14 @@ def diagnose(cases, cfg):
     p = cfg["processing"]
     rows = [s for c in cases for s in c["streams"]]
     issues = " ".join(msg for s in rows for msg in s["issues"])
-    if any(not c["streams"] or c.get("cleanup") != "clean" for c in cases):
+    if any(not c["streams"] or c.get("cleanup") not in (None, "clean") for c in cases):
         return "Connection", "Check the outlet ID and network. A reconnect cannot replay missed data."
     if "No complete online window" in issues:
         return "Window incomplete", "Use a longer trial so the first window can fill."
     if any(s.get("mismatches") for s in rows):
         return "Changed signal", "Check the sender format and verify channel order."
+    if "Source timestamps" in issues:
+        return "Source time stamps", "Check sample order and the device counter before interpreting delays."
     if any(s.get("missing") or s.get("gaps") for s in rows):
         return "Discontinuity", "Inspect counters and preserve gaps. Restart any affected analysis window."
     if "is negative" in issues or "Clock correction" in issues:
@@ -88,7 +95,9 @@ def diagnose(cases, cfg):
     if "Timestamp error" in issues:
         return "Stamp jitter", "Compare LSL smoothing with the raw reference, including startup peaks."
     if any(s.get("skipped") or s.get("update_pending") for s in rows):
-        return "Missed updates", "Reduce compute time per update. Keep the requested step and full recording."
+        return "Missed updates", "Compare samples per read with samples per step, then inspect worker time."
+    if any(s.get("late_at_read") for s in rows) and "Result age" in issues:
+        return "Late delivery", "Some window endpoints were already late when read. Check sender batching."
     if any(s.get("unfinished") or s.get("rejected") for s in rows) or "Result age" in issues:
         return "Consumer delay", "Batch fixed costs only if permitted. Otherwise reduce work per input."
     if any(c.get("cpu_over") for c in cases):
@@ -124,7 +133,7 @@ def _grade(baseline, retries, expected):
     return "unknown"
 
 
-def qualify(data, cfg, jobs):
+def qualify(data, cfg, jobs, *, recorded=None):
     """A missing repeat can never qualify a configuration."""
     points = []
     step = cfg["repeats"]
@@ -136,6 +145,8 @@ def qualify(data, cfg, jobs):
         level = _grade(before, after, step)
         if not cfg["recovery"]["enabled"] and any(c["status"] == "fail" for c in before):
             level = "fail"
+        if recorded is not None:
+            level = recorded[start + 1]
         cause, advice = diagnose(before, cfg) if before else ("Untested", "Complete the baseline first.")
         label = (f'{specs[0]["channels"]} ch × {specs[0]["rate"]:g} Hz' if len(specs) == 1
                  else f'{len(specs)} streams · {sum(s["channels"] for s in specs)} ch')
