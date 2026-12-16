@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 from pylsl import StreamInfo, StreamOutlet, local_clock
 
-import reception
-import transmission
+from lslbench import reception
+from lslbench import transmission
 
 
 def quiet(fraction, message):

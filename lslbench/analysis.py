@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from transmission import frequency, sample_count, signal
+from lslbench.transmission import frequency, sample_count, signal
 
 PLOT_POINTS = 2000
 

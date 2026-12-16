@@ -1,5 +1,4 @@
 """One spawned worker per case. Only the supervisor persists results and owns the UI."""
-import csv
 import json
 import multiprocessing as mp
 import signal
@@ -7,16 +6,16 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from settings import BASE, plan
-import summary
-import reconstruction
+from lslbench.settings import plan
+from lslbench.export import export, write
+from lslbench import reconstruction
 
 
 def _worker(pipe, stop, specs, duration, simulated, limits, processing, strict_timing, cpu_budget):
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
-        from reception import capture
-        from analysis import analyze
+        from lslbench.reception import capture
+        from lslbench.analysis import analyze
 
         def progress(fraction, message):
             pipe.send(("progress", (fraction, message)))
@@ -154,86 +153,11 @@ def summarize(cfg, cases, cancelled):
                 min_fail=min((p["load"] for p in grid if p["status"] == "fail"), default=None))
 
 
-def _write(path, content):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(content, encoding="utf-8")
-    tmp.replace(path)
-
-
-def export(directory, data):
-    raw = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-    _write(directory / "metrics.json", raw)
-    overview = summary.compact(data)
-    _write(directory / "overview.json", json.dumps(overview, ensure_ascii=False, allow_nan=False))
-    _write(directory / "summary.html", summary.standalone([overview]))
-    # The distributable report is self-contained. No paths, source IDs or executable backend.
-    web = BASE / "web"
-    html = (web / "report.html").read_text(encoding="utf-8")
-    html = html.replace("<!--TIMING-->", (web / "timing.html").read_text(encoding="utf-8"))
-    html = html.replace("/*THEME*/", (web / "report.css").read_text(encoding="utf-8"))
-    html = html.replace("/*LOGIC*/", (web / "report.js").read_text(encoding="utf-8"))
-    html = html.replace("/*SHEETCSS*/", (web / "summary.css").read_text(encoding="utf-8"))
-    html = html.replace("/*SHEETJS*/", (web / "summary.js").read_text(encoding="utf-8"))
-    # Insert generated content last, so text such as template markers stays literal.
-    head, tail = html.split("<!--SHEET-->")
-    html = head + summary.sheet([overview]) + tail.replace("/*DATA*/", raw.replace("<", "\\u003c"))
-    _write(directory / "report.html", html)
-    compared = ("latency_ms", "age_ms", "newest_age_ms", "result_ms", "read_to_result_ms",
-                "latency_checked_ms", "age_checked_ms", "result_checked_ms", "skipped")
-    original = {(c["number"], s["name"]): s for c in data["cases"] for s in c["streams"]}
-    columns = ["number", "status", "name", "channels", "rate", "rate_hz", "count", "sent",
-               "missing", "drift_ppm", "drift_ms", "peak_drift_ms", "latency_ms", "age_ms",
-               "age_max_ms", "latency_max_ms", "max_silence_ms", "jitter_ms", "max_error",
-               "push_samples", "push_count", "sender_wait_ms", "age_over", "latency_over",
-               "read_count", "read_size", "pull_max_samples", "newest_age_ms", "newest_max_ms",
-               "window_samples", "step_samples", "window_ms", "step_ms", "updates", "update_period_ms", "skipped", "update_pending",
-               "processed", "unfinished", "rejected", "pending_at_end", "queue_ms", "queue_peak_ms",
-               "queue_growth_ms", "processing_ms", "result_ms", "result_max_ms", "result_over",
-               "mismatches", "reconstructed", "sync_max_ms", "sync_status", "trial_status",
-               "first_violation_s", "issues", "phase", "qualification", "methods", "cpu_percent",
-               "cpu_over", "drain_ms", "buffer_peak", "injected_loss", "native_ms", "link_ms", "skew_ms", "timestamp_ms",
-               "timestamp_max_ms", "timestamp_over", "smooth", "reconnect", "pull_timeout_ms", "block_samples", "work_ms",
-               "latency_checked_ms", "age_checked_ms", "result_checked_ms", "read_to_result_ms", "late_at_read",
-               "gaps", "repeats", "regressions", "steps_in_same_read", "cleanup"]
-    columns.extend("delta_" + key for key in compared)
-    with (directory / "metrics.csv").open("w", newline="", encoding="utf-8-sig") as file:
-        csvout = csv.writer(file)
-        csvout.writerow(columns)
-        levels = {n: p["level"] for p in data.get("operating_points", []) for n in p["rounds"]}
-        for case in data["cases"] + data.get("retests", []):
-            for stream in case["streams"] or [{}]:
-                row = dict(number=case["number"], status=case["status"],
-                           sync_max_ms=case["sync"]["max_ms"], sync_status=case["sync"]["status"],
-                           trial_status=case["status"])
-                policy = case.get("processing", data.get("processing", {}))
-                row.update(work_ms=policy.get("delay_ms"), phase=case.get("phase", "baseline"), qualification=levels.get(case["number"]),
-                           methods=" | ".join(case.get("methods", [])), cpu_percent=case.get("cpu_percent"),
-                           cpu_over=case.get("cpu_over"), drain_ms=case.get("drain_ms"),
-                           pull_timeout_ms=policy.get("pull_timeout_ms"), block_samples=policy.get("block_samples"),
-                           window_ms=policy.get("window_ms"), step_ms=policy.get("step_ms"))
-                row.update(stream, cleanup=case.get("cleanup"))
-                if row["phase"] == "reconstruction":
-                    prior = original.get((case["number"], stream.get("name")), {})
-                    for key in compared:
-                        if prior.get(key) is not None and stream.get(key) is not None:
-                            row["delta_" + key] = stream[key] - prior[key]
-                row["issues"] = case.get("error") or " | ".join(stream.get("issues", []))
-                def safe(value):
-                    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
-                        return "'" + value
-                    return value
-                csvout.writerow([safe(row.get(k)) for k in columns])
-    index = {k: data[k] for k in ("created", "mode", "test", "status", "planned")}
-    index["status"] = data.get("decision", data["status"])
-    index["retests"] = len(data.get("retests", []))
-    _write(directory / "index.json", json.dumps({**index, "label": data.get("label", ""), "completed": len(data["cases"])}))
-
-
 def execute(cfg, directory: Path, cancel, update):
     directory.mkdir(exist_ok=True, parents=True)
     if any(directory.iterdir()):
         raise ValueError("Choose an empty output directory.")
-    _write(directory / "config.json", json.dumps(cfg, indent=2, ensure_ascii=False))
+    write(directory / "config.json", json.dumps(cfg, indent=2, ensure_ascii=False))
     keys = ("mode", "test", "limits", "duration", "repeats", "processing",
             "strict_timing", "push_samples", "recovery", "simulation")
     data = dict(created=datetime.now(timezone.utc).isoformat(timespec="seconds"),

@@ -14,11 +14,11 @@
   <text x="240" y="197" fill="#67748f">One sample from left to right · Illustration only</text>
  </g>
 </svg>
-<p><b>Delivery</b> runs from sending the chunk to reading it in the application. It includes waiting inside LSL. A live device needs a send time to measure it.</p>
-<p><b>Time to read</b> starts when the device records the sample. This is sometimes called sample age. A sample can wait for the rest of its chunk before it is sent.</p>
-<p><b>Time to result</b> includes the wait for processing and the calculation itself. For a sliding window, start the clock at the newest sample in that window. A 1 s history does not add 1 s to the result time. For ordered chunks, each sample has its own start time.</p>
-<p><b>Example</b> · The newest sample is 30 ms old at read. Waiting takes 2 ms and work takes 3 ms. The result is 35 ms old. A 25 ms target fails. A 500 ms target allows this delay. Neither target sets how often a new result is due.</p>
-<p><b>Processing time</b> is the work simulated per update, per sender. The measured time also includes reading the values, calculating their mean and any scheduling delays.</p>
+<p><b>Sample</b> · One reading across all channels. A sensor sending 500 samples per second runs at 500 Hz. A group of samples is a <b>chunk</b>.</p>
+<p><b>Delivery</b> · Send to read, including time inside LSL. A live device needs a send timestamp to measure it.</p>
+<p><b>Time to read</b> · Recording to read, including the wait to fill a chunk.</p>
+<p><b>Time to result</b> · Recording to the end of processing. A sliding window starts this clock at its newest sample.</p>
+<p><b>Example</b> · Read after 30 ms, wait 2 ms, calculate for 3 ms. The result is 35 ms old.</p>
 <svg viewBox="0 0 480 108" role="img" aria-label="Drift grows over time. A fixed separation between reference pulses shows an alignment error." style="width:100%;height:auto;margin:12px auto;display:block;max-width:680px">
  <g fill="#f6f7fc"><rect width="235" height="108" rx="12"/><rect x="245" width="235" height="108" rx="12"/></g>
  <g font-size="12" fill="#263353" text-anchor="middle" font-weight="600"><text x="118" y="23">Drift grows over time</text><text x="362" y="23">Signals out of sync</text></g>
@@ -26,8 +26,8 @@
  <path stroke="#058d7e" d="M18 88h10v-16h5v16h55v-16h5v16h55v-16h5v16h55v-16h5v16h6M260 88h54v-16h5v16h105v-16h5v16h31"/>
  <path stroke="#d7753a" stroke-dasharray="3 2" d="M80 60h8m44 0h16m36 0h24m82 0h24m86 0h24"/></g>
 </svg>
-<p><b>Drift</b> is the accumulated difference between the expected and observed sampling times. A rate error of 1,000 parts per million (ppm) adds roughly 1 ms every second.</p>
-<p><b>Synchronization</b> compares the time of the same event across devices. A fixed gap can exist even if neither clock drifts. For live signals, record common pulses.</p>
-<p><b>Jitter</b> means uneven spacing between consecutive time stamps. A missing sample is a hole in the data. A skipped update means a calculation was missed, even if all the data arrived.</p>
-<p><b>95th percentile (p95)</b> is the delay at the 95% mark after sorting the observations. Slower events can still occur. Use the maximum if every result must arrive on time.</p>
+<p><b>Drift</b> · Error that builds up when a device samples too fast or slowly. A rate error of 1,000 parts per million (ppm) adds about 1 ms every second.</p>
+<p><b>Synchronization</b> · How closely devices time the same event. Use shared pulses for live signals.</p>
+<p><b>Jitter</b> · Uneven time between samples. A skipped update is a missed calculation. The samples may still have arrived.</p>
+<p><b>p95</b> · Sort delays from shortest to longest. The value at the 95% mark can hide occasional slow results. The peak is the largest delay.</p>
 </div>

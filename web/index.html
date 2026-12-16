@@ -1,129 +1,152 @@
 <!doctype html>
-<html lang="en-US">
+<html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LSL Bench · Test bench</title>
-<link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/bench.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LSL Bench</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/bench.css">
 </head>
 <body>
 <header><div class="wrap bar">
-  <span class="brand"><img width="35" height="35" src="/icon.svg" alt="">LSL Bench</span>
-  <nav aria-label="Navigation"><button id="home" class="selected"><i data-icon="grid"></i>Bench</button><button id="history"><i data-icon="file"></i>Reports</button></nav>
-  <div class="tools"><span id="ready"><b></b>LSL ready</span><button id="guide" title="User guide" aria-label="User guide"><i data-icon="help"></i></button><button id="exit" title="Quit application" aria-label="Quit application"><i data-icon="power"></i></button></div>
+  <strong class="brand"><img src="/icon.svg" width="32" height="32" alt="">LSL Bench</strong>
+  <nav aria-label="Main"><button id="home" class="selected">New test</button><button id="history">Reports</button></nav>
+  <div class="tools"><button id="guide">Timing guide</button><button id="exit">Quit</button></div>
 </div></header>
 <main class="wrap">
 <section id="workspace">
-  <div class="title">
-    <div><h1>Test bench</h1><p>Choose a test. The default settings are ready to run.</p></div>
-    <div class="actions"><button id="manage"><i data-icon="folder"></i>Settings<i data-icon="down"></i></button>
-      <div id="menu" hidden><button id="save"><i data-icon="download"></i>Save configuration</button><button id="load"><i data-icon="upload"></i>Import JSON</button></div><input hidden id="upload" type="file" accept=".json">
-      <button class="primary" id="start"><i data-icon="play"></i>Start test</button>
-    </div>
-  </div>
   <section id="progress" hidden aria-live="polite"></section>
-  <div class="layout" id="layout">
-    <aside class="card settings">
-      <h3>Signal source</h3>
-      <div class="seg" id="mode">
-        <button data-mode="simulated"><i data-icon="wave"></i>Simulated</button>
-        <button data-mode="real"><i data-icon="radio"></i>Live LSL</button>
-      </div>
-      <h3>Test</h3>
-      <div class="choices" id="test">
-        <button data-test="sync"><i data-icon="layers"></i><span>Synchronization<small>Do the signals line up?</small></span><b></b></button>
-        <button data-test="stress"><i data-icon="activity"></i><span>Stress test<small>How much data can I process?</small></span><b></b></button>
-      </div>
-      <div class="pair">
-        <label>Seconds per run<input id="duration" type="number" step="any" min="1" max="3600"></label>
-        <label>Repeats<input id="repeats" type="number" min="1" max="50"></label>
-      </div>
-      <div class="plan"><strong id="summary"></strong><p id="estimate"></p></div>
-      <button id="defaults" class="plain">Restore default settings</button>
-    </aside>
-    <div class="panels">
-      <section id="ranges" class="card" hidden>
-        <div class="cardhead"><h2><i data-icon="activity"></i>Test ranges</h2><span class="count" id="combinations"></span></div>
-        <div class="gridform">
-          <div class="pair"><label>Channels<input id="channels"></label><label>Sampling rates (Hz)<input id="rates"></label></div>
-          <p>Separate values with spaces. For example, 250:1000:250 tests 250, 500, 750 and 1,000 Hz.</p>
+  <div id="layout" inert>
+    <div class="title">
+      <h1>Choose a test</h1>
+      <div class="actions">
+        <button id="manage">Settings <i data-icon="down"></i></button>
+        <div id="menu" hidden>
+          <button id="save">Save configuration</button><button id="load">Import JSON</button>
+          <button id="defaults">Restore defaults</button>
         </div>
-      </section>
-      <section class="card" id="senders"></section>
-      <section class="card" id="processing">
-        <div class="cardhead"><h2><i data-icon="time"></i>Processing</h2><button class="plain" id="explain">How timing works <i data-icon="help"></i></button></div>
-        <div class="gridform">
-          <div id="workRow">
-            <label id="delayField"><span id="costName">Time per update (ms)</span><input id="delay" placeholder="1 5 10"></label>
-            <div><p id="loadHint"></p><p id="rangeHint">Enter one time or several, such as <b>1 5 10</b>.</p></div>
-          </div>
-          <button type="button" class="plain" id="editTargets"></button>
-          <label class="strict"><input id="retry" type="checkbox">Try a fix automatically if a test fails</label>
-        </div>
-      </section>
-      <p id="warning" role="alert" hidden></p>
-      <section class="card extras">
-        <details id="advanced">
-          <summary><i data-icon="sliders"></i>More settings<i data-icon="down"></i></summary>
-          <div class="gridform">
-            <label>Processing method<select id="workMode">
-              <option value="window">Update the latest window</option>
-              <option value="chunk">Process every chunk in order</option>
-              <option value="read">Receive only</option>
-            </select></label>
-            <div class="pair" id="workFields">
-              <label id="historyField"><span id="workSize">Window (seconds)</span><input id="windowSize" type="number" min="0.001" step="any"></label>
-              <label><span id="workStep">Update every (ms)</span><input id="block" type="number" step="any"></label>
+        <input hidden id="upload" type="file" accept=".json">
+      </div>
+    </div>
+    <div class="choices" aria-label="Test">
+      <button data-test="sync">
+        <svg viewBox="0 0 64 44" aria-hidden="true">
+          <path d="M2 12h10l4-9 5 17 5-12 4 4h15l4-7 4 12 4-5h5M2 32h10l4-9 5 17 5-12 4 4h15l4-7 4 12 4-5h5"/>
+        </svg><span>Synchronization<small>Compare simulated signals</small></span>
+      </button>
+      <button data-test="stress">
+        <svg viewBox="0 0 64 44" aria-hidden="true">
+          <path d="M5 38h54M11 31v-6m12 6V20m12 11V12m12 19V5" stroke-width="5"/>
+        </svg><span>Stress test<small>Try a range of loads</small></span>
+      </button>
+      <button data-test="live">
+        <svg viewBox="0 0 64 44" aria-hidden="true">
+          <path d="M14 5a25 25 0 0 0 0 34M21 11a16 16 0 0 0 0 22M50 5a25 25 0 0 1 0 34M43 11a16 16 0 0 1 0 22"/>
+          <circle cx="32" cy="22" r="5" fill="currentColor"/>
+        </svg><span>Live LSL<small>Connect your own devices</small></span>
+      </button>
+    </div>
+    <div class="layout">
+      <div class="panels">
+        <section id="ranges" class="card" hidden>
+          <div class="cardhead"><h2>Test ranges</h2><span class="count" id="combinations"></span></div>
+          <div class="fields">
+            <div class="pair">
+              <label>Channels<input id="channels"><small>Values in one sample</small></label>
+              <label>Sampling rates (Hz)<input id="rates"><small>Samples per second</small></label>
             </div>
-            <label id="batchField">Samples per chunk on retry (0 keeps the same size)<input id="batch" type="number" min="0"></label>
-            <label>Test name (optional)<input id="label" maxlength="48"></label>
-            <details id="criteria"><summary>What counts as a pass?<i data-icon="down"></i></summary>
+            <p>Use spaces or a range. <b>250:1000:250</b> tests 250, 500, 750 and 1,000 Hz.</p>
+          </div>
+        </section>
+        <section class="card" id="senders"></section>
+        <section class="card" id="processing">
+          <div class="cardhead">
+            <h2>Processing</h2>
+            <select id="workMode" aria-label="Processing method">
+              <option value="window">Latest window</option><option value="chunk">Every chunk</option>
+              <option value="read">Receive only</option>
+            </select>
+          </div>
+          <div class="fields">
+            <div class="pair" id="workFields">
+              <label id="historyField"><span id="workSize">Window (s)</span><input id="windowSize" type="number" min="0.001" step="any"></label>
+              <label><span id="workStep">Update every (ms)</span><input id="block" type="number" step="any"></label>
+              <label><span id="costName">Work per update (ms)</span><input id="delay" placeholder="1 5 10"></label>
+            </div>
+            <p id="loadHint"></p>
+          </div>
+        </section>
+        <section class="card extras">
+          <details id="advanced">
+            <summary>Data transfer and processing</summary>
+            <div class="fields">
+              <div class="pair">
+                <label id="pushField">Samples per send<input id="push" type="number" min="0"></label>
+                <label>Max samples per read<input id="pullSize" type="number" min="0"></label>
+                <label>Max read wait (ms)<input id="timeout" type="number" min="0" step="any"></label>
+              </div>
+              <p>Group sizes control how much data moves at once. Zero selects them automatically. The read wait sets how long to hold data for more samples. Zero reads immediately.</p>
+              <div class="pair">
+                <label id="batchField">Samples per chunk on retry<input id="batch" type="number" min="0"><small>0 keeps the original size.</small></label>
+                <label>CPU limit (% of one core)<input id="cpu" type="number" min="0" step="any"><small>0 disables the processor limit.</small></label>
+              </div>
+            </div>
+          </details>
+          <details id="faults">
+            <summary>Simulate a problem</summary>
+            <div class="fields">
+              <div class="inline"><select id="lesson" aria-label="Example"></select><button id="applyLesson" class="accent">Load example</button></div>
+              <p id="question"></p>
+              <p>Load a preset to replace the simulation, or edit the current test below. Zero turns a fault off.</p>
+              <div class="pair">
+                <label>Extra delay (ms)<input type="number" min="0" step="any" id="link"></label>
+                <label>Missing data (ms)<input type="number" min="0" step="any" id="drop"></label>
+                <label>Timestamp noise<input type="number" min="0" step="any" id="jitter"><small>Fraction of a sample interval</small></label>
+                <label id="skewField">Second signal delay (ms)<input type="number" min="0" step="any" id="skew"></label>
+                <label id="sweepField">Rate error (ppm)<input type="number" step="any" id="sweepPpm"><small>1,000 gains 1 ms per second.</small></label>
+              </div>
+            </div>
+          </details>
+        </section>
+      </div>
+      <aside class="card">
+        <div class="cardhead"><h2>Run settings</h2></div>
+        <div class="fields">
+          <div class="pair">
+            <label>Seconds per run<input id="duration" type="number" step="any" min="1" max="3600"></label>
+            <label>Repeats<input id="repeats" type="number" min="1" max="50"></label>
+          </div>
+          <label class="check"><input id="retry" type="checkbox">Retry failed settings with fixes</label>
+          <details id="criteria">
+            <summary>Pass limits <small id="targets"></small></summary>
+            <div class="objectives">
+              <p>Both times start at recording. Result time includes delivery and processing.</p>
+              <div class="pair"><button id="benchPreset">15 / 25 ms</button><button id="freshPreset">250 / 500 ms</button></div>
               <label>Read and result checks
-                <select id="timingRule">
-                  <option value="all">All samples at read</option>
-                  <option value="fresh">Newest sample at read · absolute peaks</option>
-                </select>
+                <select id="timingRule"><option value="all">Read all samples</option><option value="fresh">Newest in each read</option></select>
               </label>
               <p id="ruleHint"></p>
-              <div class="inline"><button type="button" id="freshPreset" class="compact">Use 250 / 500 ms</button>
-              <button type="button" id="benchPreset" class="compact">Use 15 / 25 ms</button></div>
-              <p>First number = time to read. Second = total time to finish, including the read. Both are editable.</p>
               <div id="limits"></div>
-              <label class="strict"><input type="checkbox" id="strict">Use peaks for all other delay checks</label>
-              <p>Changing the limits only changes the verdict. Missing samples, invalid time stamps and skipped updates still fail. Send to read needs a sender time stamp.</p>
-            </details>
-            <details><summary>LSL settings<i data-icon="down"></i></summary>
-              <div class="pair">
-                <label id="pushField">Samples sent together<input id="push" type="number" min="0"></label>
-                <label>Samples per read<input id="pullSize" type="number" min="0"></label>
-              </div>
-              <p>Use 0 for automatic grouping.</p>
-              <label>Maximum wait per read (ms)<input id="timeout" type="number" min="0" step="any"></label>
-              <p>LSL can wait for more samples before returning a group. A wait of 0 returns whatever is ready immediately. In code this is the pull timeout.</p>
-              <label>CPU limit (% of one core, 0 turns the limit off)<input id="cpu" type="number" min="0" step="any"></label>
-            </details>
-            <details id="faults"><summary>Simulate a problem<i data-icon="down"></i></summary>
-              <div class="picklesson"><select id="lesson" aria-label="Example"></select><button id="applyLesson" class="accent">Load example</button></div>
-              <p id="question"></p>
-              <p>Loading an example replaces the current simulation. Set a value to zero to remove that fault.</p>
-              <div class="pair">
-                <label>Extra delivery delay (ms)<input type="number" min="0" step="any" id="link"></label>
-                <label>Missing data (ms)<input type="number" min="0" step="any" id="drop"></label>
-                <label>Time stamp noise (fraction of one sample interval)<input type="number" min="0" step="any" id="jitter"></label>
-                <label id="skewField">Second signal delay (ms)<input type="number" min="0" step="any" id="skew"></label>
-                <label id="sweepField">Sampling rate error (ppm)<input type="number" step="any" id="sweepPpm"></label>
-              </div>
-            </details>
-          </div>
-        </details>
-        <details id="previewPanel"><summary><i data-icon="wave"></i>Preview simulated signals<i data-icon="down"></i></summary><section id="preview"></section></details>
-      </section>
+              <label class="check"><input type="checkbox" id="strict"><span id="strictText"></span></label>
+              <p>Missing samples and skipped updates always fail.</p>
+            </div>
+          </details>
+          <label class="optional">Test name <span>(optional)</span><input id="label" maxlength="48" placeholder="e.g. Lab Wi-Fi"></label>
+          <div class="plan"><strong id="summary"></strong><p id="estimate"></p></div>
+          <p id="warning" role="alert" hidden></p>
+          <button class="primary" id="start" disabled><i data-icon="play"></i>Start test</button>
+        </div>
+      </aside>
     </div>
   </div>
 </section>
-<section id="reports" hidden><div class="title"><div><h1>Reports</h1><p>Reports are saved on this computer. Open a report to inspect the signals or print to PDF.</p></div><button id="new" class="primary"><i data-icon="plus"></i>New test</button></div><div class="card" id="list"></div></section>
+<section id="reports" hidden>
+  <div class="title"><h1>Reports</h1><button id="new" class="primary">New test</button></div>
+  <div class="card" id="list"></div>
+</section>
 </main>
 <dialog id="modal"></dialog>
 <div id="toast" role="alert" hidden></div>
 <template id="timing"><!--TIMING--></template>
-<script src="/app.js"></script>
+<script src="/senders.js"></script><script src="/app.js"></script>
 </body></html>

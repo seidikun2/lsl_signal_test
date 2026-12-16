@@ -5,7 +5,7 @@ import threading
 
 import numpy as np
 
-from consumer import Consumer
+from lslbench.consumer import Consumer
 
 
 def reader(n):

@@ -4,7 +4,7 @@ import math
 from itertools import product
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parents[1]
 LIMITS = ("drift_ppm", "drift_ms", "latency_ms", "age_ms", "sync_ms")
 
 

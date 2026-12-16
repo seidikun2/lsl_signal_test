@@ -13,8 +13,8 @@ from pylsl import (StreamInlet, cf_double64, cf_string, local_clock, resolve_str
                    proc_dejitter, proc_monotonize)
 from pylsl.util import LostError, TimeoutError as LSLTimeout
 
-import transmission
-from consumer import Consumer
+from lslbench import transmission
+from lslbench.consumer import Consumer
 
 
 def _timed(info):

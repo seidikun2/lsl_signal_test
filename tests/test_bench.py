@@ -6,9 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from bench import execute, export, failure, summarize
-from main import Controller
-from settings import plan, read_config, validate
+from lslbench.bench import execute, failure, summarize
+from lslbench.export import export
+from lslbench.server import Controller
+from lslbench.settings import plan, read_config, validate
 
 
 def test_default_profile():
@@ -100,7 +101,7 @@ def test_service_serializes_trials_and_releases_worker(tmp_path):
 
 @pytest.mark.parametrize("at_poll", [True, False])
 def test_windows_pipe_close_is_a_terminal_event_at_poll_or_receive(at_poll):
-    from bench import _read_worker
+    from lslbench.bench import _read_worker
 
     class Closed:
         def poll(self, timeout):
@@ -117,7 +118,7 @@ def test_windows_pipe_close_is_a_terminal_event_at_poll_or_receive(at_poll):
 
 
 def test_pipe_does_not_swallow_unrelated_os_errors():
-    from bench import _read_worker
+    from lslbench.bench import _read_worker
 
     class Broken:
         def poll(self, timeout):
@@ -125,3 +126,13 @@ def test_pipe_does_not_swallow_unrelated_os_errors():
 
     with pytest.raises(PermissionError):
         _read_worker(Broken(), .1)
+
+
+def test_example_in_quick_start_covers_the_reported_settings():
+    from lslbench.settings import BASE
+    cfg = read_config(BASE / "examples" / "work-time.json")
+    runs = plan(cfg)
+    assert {(s["channels"], s["rate"]) for s, in runs} == {(64, 500)}
+    assert [s["work_ms"] for s, in runs] == [
+        t for t in (1, 10, 20, 21, 22, 23, 24, 25, 30, 80) for _ in range(2)]
+    assert cfg["limits"]["result_ms"] == 25 and cfg["recovery"]["enabled"]

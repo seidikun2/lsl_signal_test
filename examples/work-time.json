@@ -1,0 +1,16 @@
+{
+  "label": "Processing time at 500 Hz",
+  "mode": "simulated",
+  "test": "stress",
+  "duration": 4,
+  "repeats": 2,
+  "senders": [{"name": "EEG", "kind": "EEG", "channels": 64, "rate": 500}],
+  "sweep": {
+    "channels": [64],
+    "rates": [500],
+    "processing_ms": [1, 10, 20, 21, 22, 23, 24, 25, 30, 80]
+  },
+  "processing": {"window_ms": 1000, "step_ms": 50, "delay_ms": 1},
+  "recovery": {"enabled": true},
+  "limits": {"drift_ppm": 100, "drift_ms": 2, "latency_ms": 5, "age_ms": 15, "result_ms": 25, "sync_ms": 5, "timestamp_ms": 0.2}
+}

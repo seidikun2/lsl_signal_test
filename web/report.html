@@ -7,23 +7,29 @@
 <style>/*SHEETCSS*//*THEME*/</style>
 </head>
 <body class="brief">
-<div class="sheetbuttons"><button id="onepage" onclick="window.print()">Print one page / Save PDF</button></div>
+<div class="sheetbuttons"><button id="onepage" onclick="window.print()">Print summary / Save PDF</button></div>
 <!--SHEET-->
 <main>
-<details id="definitions"><summary>How to read the timing diagram</summary><!--TIMING--></details>
-<details id="technical"><summary>What we tested and how we tried to fix it</summary>
-  <div id="setup"></div>
-  <div class="row"><label>Test run<select id="round"></select></label><label>Signal<select id="stream"></select></label></div>
-  <div id="comparison"></div>
-  <div id="measurements"></div>
-  <details id="signal"><summary>Signal and delay plots</summary>
-    <div class="row"><select id="phase" aria-label="Which recording to plot"></select><div>
-      <button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button>
-      <input type="range" min="0" max="100" step="1" value="0" id="pan" aria-label="Move through window"><button id="reset">Reset</button></div></div>
+<section id="inspection">
+  <h2>Signal and timing</h2>
+  <div class="row"><label>Run<select id="round"></select></label><label>Signal<select id="stream"></select></label></div>
+  <div id="signal" hidden>
+    <div class="row">
+      <select id="phase" aria-label="Recording"></select>
+      <div class="zoom">
+        <button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button>
+        <input type="range" min="0" max="100" step="1" value="0" id="pan" aria-label="Move through window">
+        <button id="reset">Reset</button>
+      </div>
+    </div>
     <p id="detail"></p><div id="plots"></div>
+  </div>
+  <details id="technical"><summary>What we tested and how we tried to fix it</summary>
+    <div id="setup"></div><div id="comparison"></div><div id="measurements"></div>
+    <details><summary>Technical notes for this run</summary><div id="notes"></div></details>
   </details>
-  <details><summary>Technical notes for this run</summary><div id="notes"></div></details>
-</details>
+</section>
+<details id="definitions"><summary>Timing guide and definitions</summary><!--TIMING--></details>
 <details id="implementation"><summary>How it works in LSL · Python examples</summary>
   <p>These short examples illustrate the measurements and possible changes. The test-specific section above lists what actually ran.</p>
   <details><summary>Send a chunk and wait for a receiver at startup</summary>

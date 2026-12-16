@@ -2,8 +2,8 @@
 import csv
 import math
 
-from reconstruction import qualify
-from settings import plan, read_config
+from lslbench.reconstruction import qualify
+from lslbench.settings import plan, read_config
 
 
 def _number(value):

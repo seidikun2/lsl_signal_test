@@ -27,7 +27,7 @@ function describeRun(c){
 }
 function showRun(){
   const c=D.cases[+$('#round').value];
-  if(!c){$('#setup').textContent='No complete test run was recorded.';return}
+  if(!c){$('#inspection').textContent='No complete run was recorded.';return}
   const retry=D.retests.find(r=>r.number===c.number);
   const a=c.streams, b=retry?.streams||[];
   const names=c.names||a.map(s=>s.name);
@@ -39,7 +39,8 @@ function showRun(){
     const i=+$('#stream').value;
     const s=a[i], r=b.find(v=>v.name===names[i]);
     const finding=$('#comparison');
-    finding.replaceChildren(text('h3','First run · '+label[c.status]));
+    $('#technical').open=!s;
+    finding.replaceChildren(text('h3','Baseline · '+label[c.status]));
     if(c.error)finding.append(text('p',c.error));
     if(c.sync.status!=='na')finding.append(text('p','Synchronization · '+label[c.sync.status]+'. '+c.sync.method));
     if(s){
@@ -63,12 +64,13 @@ function showRun(){
       finding.append(text('p',changes.join(' ')));
     }else finding.append(text('p',c.status==='pass'?'No change was needed for this run.':'No retry was recorded.'));
     showMeasures(s,r,c,retry);
-    const available=[c,retry].filter(k=>k?.streams[i]?.series);
+    const available=[c,retry].filter(k=>k?.streams.some(v=>v.name===names[i]&&v.series));
     $('#signal').hidden=!available.length;
-    select('#phase',available.map(k=>k===c?'First run':'Retry'));
+    select('#phase',available.map(k=>k===c?'Baseline':'Retry'));
     $('#phase').onchange=()=>{
-      round=trials.indexOf(available[+$('#phase').value]);streamIndex=i;zoom=1;pan=0;
-      const v=trials[round].streams[i];
+      round=trials.indexOf(available[+$('#phase').value]);
+      streamIndex=trials[round].streams.findIndex(v=>v.name===names[i]);zoom=1;pan=0;
+      const v=trials[round].streams[streamIndex];
       $('#detail').textContent=v.name+' · Channel 1 · '+fmt(v.count)+' samples received'+
         (sim?` · ${fmt(v.sent)} sent · ${v.reconstructed?'Exact match':'Signal differs'}`:'');
       plots();
@@ -129,7 +131,7 @@ function showMeasures(s,r,c,retry){
     row(name,'0',s?.[key],r?.[key],count,0);
   row('Processor use (% of one core)',D.recovery.cpu_percent?'≤ '+fmt(D.recovery.cpu_percent):'For reference',c.cpu_percent,retry?.cpu_percent,count);
   const box=$('#measurements');
-  box.innerHTML='<div class="scroll"><table><thead><tr><th>Measurement</th><th>Target</th><th>First run</th><th>Retry</th><th>Change</th></tr></thead><tbody></tbody></table></div>';
+  box.innerHTML='<div class="scroll"><table><thead><tr><th>Measurement</th><th>Target</th><th>Baseline</th><th>Retry</th><th>Change</th></tr></thead><tbody></tbody></table></div>';
   box.querySelector('tbody').append(...lines);
   if(!sim&&(s&&!s.timed||r&&!r.timed))box.prepend(text('p','Send to read is unavailable without a send time stamp. Record to read includes device buffering. Network time alone is unknown.'));
   if(retry)box.append(text('p','Change = retry minus first run. A negative time means a shorter delay. Each run captured new data.'));
@@ -142,7 +144,7 @@ function showMeasures(s,r,c,retry){
   if(!sim&&r)notes.append(text('p','LSL clock correction applied once per sample. '+
     (r.reconnect?'Reconnection enabled. ':'Reconnection disabled. ')+
     (r.smooth?'Time smoothing enabled.':'Time smoothing disabled.')));
-  for(const [title,v,k] of [['First run',s,c],['Retry',r,retry]]){
+  for(const [title,v,k] of [['Baseline',s,c],['Retry',r,retry]]){
     if(!v)continue;
     notes.append(text('p',title+' · '+[
       ['Time to fill and send',ms(v.sender_wait_ms)],['Local delivery before added delay',ms(v.native_ms)],
@@ -163,8 +165,6 @@ $('#plus').onclick=()=>{zoom*=2;plots()};
 $('#minus').onclick=()=>{zoom/=2;plots()};
 $('#reset').onclick=()=>{zoom=1;pan=0;plots()};
 $('#pan').oninput=e=>{pan=e.target.value/100;plots()};
-$('#signal').ontoggle=()=>plots();
-$('#technical').ontoggle=()=>plots();
 function chart(label,x,curves){
   const n=x.length;
   if(!n)return '';
@@ -174,21 +174,22 @@ function chart(label,x,curves){
   const a=times[0],b=times[times.length-1];
   const values=curves.flatMap(c=>c.values.slice(begin,end)).filter(Number.isFinite);
   if(!values.length||!Number.isFinite(a)||!Number.isFinite(b))return '';
-  const paper=printing||matchMedia('print').matches;
-  const width=paper?690:Math.max(260,$('#plots').clientWidth),height=paper?76:130;
-  const left=54,right=width-24,bottom=height-22;
+
+  const column=getComputedStyle($('#plots')).gridTemplateColumns;
+  const width=Math.max(216,parseFloat(column)||216),height=144;
+  const left=54,right=width-32,bottom=height-23;
   let lo=Math.min(...values),hi=Math.max(...values);
   if(lo===hi){lo-=.1;hi+=.1}
   const X=t=>left+(right-left)*(t-a)/(b-a||1);
   const Y=v=>bottom-(bottom-10)*(v-lo)/(hi-lo);
-  const ticks=width<500?2:5;
+  const ticks=b===a?0:Math.min(5,Math.max(1,Math.floor((right-left)/75)));
   const marks=[];
   for(let j=0;j<=2;j++){
     const v=lo+(hi-lo)*j/2,y=Y(v);
     marks.push(`<path d="M${left} ${y}H${right}" stroke="#e6e9f2"/><text x="${left-6}" y="${y+3}" text-anchor="end">${Math.abs(v)>9999?v.toExponential(1):fmt(v,Math.abs(v)<.01?4:2)}</text>`);
   }
   for(let j=0;j<=ticks;j++){
-    const t=a+(b-a)*j/ticks,px=X(t);
+    const t=a+(b-a)*j/(ticks||1),px=X(t);
     marks.push(`<path d="M${px} 10V${bottom}" stroke="#edf0f7"/><text x="${px}" y="${height-4}" text-anchor="middle">${fmt(t,b-a<.01?6:b-a<1?4:2)} s</text>`);
   }
   const lines=curves.map(c=>{
@@ -202,31 +203,28 @@ function chart(label,x,curves){
     return `<path stroke="${c.color}" stroke-width="${c.dash?1.9:1.55}" fill="none" stroke-linejoin="round" stroke-dasharray="${c.dash?'5 4':'none'}" d="${d}"/>`;
   }).join('');
   return `<div class="plot"><div class="row"><h3>${label}</h3><div class="key">${curves.map(c=>`<span><i style="background:${c.color}"></i>${c.name}</span>`).join('')}</div></div>
-  <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${label}" font-size="${paper?11:10}" fill="#657087">${marks.join('')}${lines}</svg></div>`;
+  <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${label}" font-size="11" fill="#657087">${marks.join('')}${lines}</svg></div>`;
 }
 function plots(){
-  if(!$('#signal').open||$('#signal').hidden||!$('#technical').open)return;
+  if(!trials.length||$('#signal').hidden)return;
   const s=trials[round].streams[streamIndex],g=s.series;
   $('#minus').disabled=zoom===1;
   $('#plus').disabled=zoom>=128||Math.max(g.t.length,g.time.length)/zoom<=8;
   $('#pan').disabled=zoom===1;$('#pan').value=pan*100;
   const curves=[{name:'Received',values:g.rx,color:'#6846eb',dash:sim}];
   if(sim)curves.unshift({name:'Sent reference',values:g.tx,color:'#0bb99f'});
-  const timing=[{name:'Record to read',values:g.age,color:'#ef903f'}];
+  const timing=[{name:'Record to read',values:g.age,color:'#cd681d'}];
   if(sim||s.timed)timing.push({name:'Send to read',values:g.latency,color:'#346dda'});
   if(g.native)timing.push({name:'Native LSL',values:g.native,color:'#078877'});
-  $('#plots').innerHTML=chart('Signal window · native units',g.t,curves)+
-    chart('Delivery delay · ms',g.time,timing)+
+  $('#plots').innerHTML=chart('Signal · channel 1',g.t,curves)+
+    chart('Time to read · ms',g.time,timing)+
     (g.timestamp_error?chart('Timestamp error · ms',g.time,[{name:'LSL timestamp − true schedule',values:g.timestamp_error,color:'#be4c76'}]):'')+
-    (g.result_age?chart('Processing · ms',g.work_time||g.time,[
+    (g.result_age?chart('Time to result · ms',g.work_time||g.time,[
       {name:'Record to result',values:g.result_age,color:'#c23856'},
       {name:'Waiting',values:g.queue,color:'#e69729'},
       {name:'Work',values:g.service,color:'#178578'}]):'')+
     chart('Accumulated drift · ms',g.time,[{name:'Nominal elapsed − observed elapsed',values:g.drift,color:'#704de6'}])+
-    `<p class="fine">${s.repeats||s.regressions?'Invalid timestamp order. Horizontal positions follow sample order. ':''}Times relative to this stream. ${sim?'Matching traces overlap. ':''}The waveform is a sample window. Timing plots summarize the trial.${zoom>1?' Zoom ×'+zoom+'.':''}</p>`;
+    `<p class="fine">${s.repeats||s.regressions?'Invalid timestamp order. Horizontal positions follow sample order. ':''}Times relative to this stream. ${sim?'Matching traces overlap. ':''}The signal shows a short window. Timing covers the run.${zoom>1?' Zoom ×'+zoom+'.':''}</p>`;
 }
 window.addEventListener('resize',plots);
-let printing=false;
-window.addEventListener('beforeprint',()=>{printing=true;plots()});
-window.addEventListener('afterprint',()=>{printing=false;plots()});
 showRun();

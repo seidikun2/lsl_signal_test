@@ -9,8 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from pylsl import StreamInfo, StreamOutlet, local_clock
 
-from settings import validate
-from transmission import TIMED_PROTOCOL, frequency, push_size, signal
+from lslbench.settings import validate
+from lslbench.transmission import TIMED_PROTOCOL, frequency, push_size, signal
 
 
 def _publish(outlet, spec, start, stop, timed):

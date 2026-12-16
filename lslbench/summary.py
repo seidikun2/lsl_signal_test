@@ -4,8 +4,9 @@ from html import escape
 import json
 from pathlib import Path
 
-from settings import BASE
-from trends import comparisons, coordinates, describe
+from lslbench.reconstruction import finding
+from lslbench.settings import BASE
+from lslbench.trends import AXES, comparisons, coordinates, describe
 
 STATE = {"pass": "Pass", "fail": "Fail", "unknown": "Review", "cancelled": "Canceled", "na": "N/A"}
 
@@ -27,7 +28,7 @@ def load_run(directory):
     if not source.exists():
         source = path / "metrics.json"
     if not source.exists() and (path / "metrics.csv").is_file():
-        from saved import from_csv
+        from lslbench.saved import from_csv
         return from_csv(path)
     return compact(json.loads(source.read_text(encoding="utf-8")))
 
@@ -40,35 +41,8 @@ def fmt(n):
     return f"{n:,.3f}".rstrip("0").rstrip(".")
 
 
-def badge(status):
-    return f'<span class="result {status}">{STATE[status]}</span>'
-
-
 def worst(rows, key):
     return max((s[key] for s in rows if s.get(key) is not None), key=abs, default=None)
-
-
-def metric(rows, key, limit, issue):
-    value = worst(rows, key)
-    failed = any(any(issue in message for message in s.get("issues", [])) for s in rows)
-    # Use the graded outcome, including clock precision, at threshold boundaries.
-    critical = failed and value is not None and abs(value) > limit
-    if critical:
-        return f'<td class="excess" title="Limit {fmt(limit)}">{fmt(value)} !</td>'
-    return f"<td>{fmt(value)}</td>"
-
-
-def limits_text(data):
-    limits = data["limits"]
-    parts = [f'±{fmt(limits["drift_ppm"])} ppm', f'{fmt(limits["drift_ms"])} ms drift',
-             f'{fmt(limits["age_ms"])} ms age']
-    if data["mode"] == "simulated" or any(s.get("timed") for c in data["cases"] for s in c["streams"]):
-        parts.append(f'{fmt(limits["latency_ms"])} ms transit')
-    if any(data.get("processing", {}).get(k) for k in ("delay_ms", "window_samples", "window_ms")):
-        parts.append(f'{fmt(limits["result_ms"])} ms result')
-    if data["test"] == "sync":
-        parts.append(f'{fmt(limits["sync_ms"])} ms skew')
-    return " · ".join(parts)
 
 
 def groups(data):
@@ -106,135 +80,53 @@ def groups(data):
         yield name, channels, rate, rows, status, f"{passed}/{len(rows)}"
 
 
-def _section(d, number):
-    cases = d["cases"]
-    sim = d["mode"] == "simulated"
-    stress = d["test"] == "stress"
-    shifted = any(s["ppm"] for c in cases for s in c["streams"])
-    title = ("Load sweep" if stress else "Live LSL" if not sim else
-             "Injected drift" if shifted else "Simulated baseline")
-    limits = d["limits"]
-    detail = []
-    processing = d.get("processing", {})
-    window = processing.get("window_samples", 0) or processing.get("window_ms", 0)
-    active = bool(processing.get("delay_ms") or window)
-    strict = d.get("strict_timing", False)
-    unit = "max" if strict else "p95"
-    suffix = "_max_ms" if strict else "_ms"
-    setup = ["Local simulation" if sim else "Live LSL"]
-    if sim:
-        size = d.get("push_samples", 0)
-        setup.append(f"{size} row{'s' if size != 1 else ''}/push" if size else "Auto push (~4 ms)")
-    setup.append(f'{fmt(processing.get("pull_timeout_ms", 0))} ms pull timeout')
-    if active:
-        block = processing["block_samples"]
-        task = f"window of {window} · step {block}" if window else f"{block} row{'s' if block != 1 else ''}"
-        if processing.get("window_ms"):
-            task = f'{fmt(window)} ms window · step {fmt(processing["step_ms"])} ms'
-        setup.append(f'{fmt(processing["delay_ms"])} ms per {task}')
-    else:
-        setup.append("Read only")
-    setup.append("Peak deadlines" if strict else "P95 deadlines")
-    sync = [c["sync"] for c in cases if c["sync"]["status"] != "na"]
-    if sync:
-        grade = "fail" if any(s["status"] == "fail" for s in sync) else (
-            "unknown" if any(s["status"] == "unknown" for s in sync) else "pass")
-        skew = worst(sync, "max_ms")
-        text = f"Skew {fmt(skew)} ms" if skew is not None else "Skew unavailable"
-        detail.append(f'<strong class="{grade}">{text} · {STATE[grade]}</strong>')
-    if stress and len(d["grid"]) > 1 and d["max_pass"] is not None:
-        detail.append(f'Highest pass {fmt(d["max_pass"])} values/s')
-    reason = set()
-    for c in cases:
-        if c.get("error"):
-            reason.add(escape(c["error"]))
-        for s in c["streams"]:
-            for msg in s["issues"]:
-                if msg.startswith(("Processing did not finish", "Online processing skipped")):
-                    continue
-                if "exceeds the limit" not in msg:
-                    reason.add(escape(s["name"] + " · " + msg))
-        if c["sync"]["status"] == "unknown":
-            reason.add(escape(c["sync"]["method"]))
-    date = escape(d["created"][:19].replace("T", " "))
-    title = escape(d.get("label") or title)
-    title_line = (f'<div class="run"><b>{number:02} &nbsp; {title}</b>'
-                  f'<span>{date} UTC · {fmt(d["duration"])} s × {d.get("repeats", 1)}</span>'
-                  f'<span class="right">{" ".join(detail)}</span>{badge(d["status"])}</div>')
-    newest = any(s.get("newest_age_ms") is not None for c in cases for s in c["streams"])
-    table = []
-    for name, channels, rate, rows, status, passed in groups(d):
-        verified = sim and rows and all(s["reconstructed"] for s in rows)
-        match = "Exact" if verified else "Mismatch" if sim and rows else "—"
-        table.append(
-            f'<tr><td>{escape(name)}</td><td>{channels}</td><td>{fmt(rate)}</td>'
-            + metric(rows, "drift_ppm", limits["drift_ppm"], "Sampling rate error")
-            + metric(rows, "peak_drift_ms", limits["drift_ms"], "Accumulated drift")
-            + metric(rows, "age" + suffix, limits["age_ms"], "Sample age")
-            + (f'<td>{fmt(worst(rows, "newest_max_ms" if strict else "newest_age_ms"))}</td>' if newest else "")
-            + metric(rows, "latency" + suffix, limits["latency_ms"], "Transport latency")
-            + ((f'<td>{fmt(worst(rows, "queue_ms"))}</td>'
-                + metric(rows, "result" + suffix, limits["result_ms"], "Result age"))
-               if active else "")
-            + f'<td class="{"fail" if match == "Mismatch" else ""}">{match}</td>'
-            + f'<td>{passed}</td><td>{badge(status)}</td></tr>')
-    if table:
-        table = ['<table><thead><tr><th>Source</th><th>Ch</th><th>Hz</th><th>Rate ppm</th>'
-                 f'<th>Drift ms</th><th>Age {unit}</th>'
-                 + (f'<th>Newest {unit}</th>' if newest else "")
-                 + f'<th>Transit {unit}</th>'
-                 + (f'<th>Wait p95</th><th>Result {unit}</th>' if active else "")
-                 + '<th>Signal</th><th>Passed</th><th>Grade</th></tr></thead><tbody>',
-                 *table, '</tbody></table>']
-    if active:
-        unfinished = sum(s.get("unfinished") or 0 for c in cases for s in c["streams"])
-        if window:
-            updates = sum(s.get("updates") or 0 for c in cases for s in c["streams"])
-            skipped = sum(s.get("skipped") or 0 for c in cases for s in c["streams"])
-            reason.add(f"{updates:,} window results · {skipped:,} full steps skipped. Result age starts at the newest sample.")
-        if unfinished:
-            reason.add(f"{unfinished:,} received samples unfinished. Result times cover completed work only.")
+def _archive(d):
+    """Small compatibility table for reports saved before the two-pass test."""
+    rows = [s for c in d["cases"] for s in c["streams"]]
+    strict = d.get("strict_timing")
+    unit, suffix = ("max", "_max_ms") if strict else ("p95", "_ms")
+    measures = [("drift_ppm", "Rate ppm", "drift_ppm", "Sampling rate"),
+                ("peak_drift_ms", "Drift", "drift_ms", "Accumulated drift"),
+                ("age" + suffix, "Read " + unit, "age_ms", "Sample age"),
+                ("newest_max_ms" if strict else "newest_age_ms", "Newest " + unit, None, ""),
+                ("latency" + suffix, "Transit " + unit, "latency_ms", "Transport latency"),
+                ("result" + suffix, "Result " + unit, "result_ms", "Result age")]
+    measures = [m for m in measures if any(s.get(m[0]) is not None for s in rows)]
+    title = escape(d.get("label") or ("Live LSL" if d["mode"] == "real" else "Simulation"))
+    body = [f'<div class="trialtitle">{title}</div><table><thead><tr><th>Signal</th><th>Ch</th><th>Hz</th>']
+    body.extend(f'<th>{name}</th>' for _,name,_,_ in measures)
+    body.append('<th>Passed</th><th>Status</th></tr></thead><tbody>')
+    for name, channels, rate, group, state, passed in groups(d):
+        body.append(f'<tr><td>{escape(name)}</td><td>{channels}</td><td>{fmt(rate)}</td>')
+        for key, _, limit, reason in measures:
+            value = worst(group, key)
+            failed = limit and value is not None and abs(value) > d["limits"][limit] and any(
+                reason in issue for s in group for issue in s["issues"])
+            body.append(f'<td class="excess">{fmt(value)} !</td>' if failed else f'<td>{fmt(value)}</td>')
+        body.append(f'<td>{passed}</td><td>{STATE[state]}</td></tr>')
+    notes = {escape(c["error"]) for c in d["cases"] if c.get("error")}
+    notes.update(escape(msg) for s in rows for msg in s["issues"] if "exceeds" not in msg)
+    for c in d["cases"]:
+        if c["sync"]["status"] != "na":
+            skew = c["sync"]["max_ms"]
+            notes.add("Skew unavailable" if skew is None else f"Skew {fmt(skew)} ms")
+            if c["sync"]["status"] == "unknown":
+                notes.add(escape(c["sync"]["method"]))
+    unfinished = sum(s.get("unfinished") or 0 for s in rows)
+    if unfinished:
+        notes.add(f"{unfinished:,} received samples unfinished.")
     if not strict:
-        for key, label in (("latency", "transit"), ("age", "read age"), ("result", "result age")):
-            spikes = [s for c in cases for s in c["streams"] if s.get(key + "_over")
-                      and s[key + "_ms"] <= limits[key + "_ms"]]
+        for k, label in (("latency", "transit"), ("age", "read"), ("result", "result")):
+            spikes = [s for s in rows if s.get(k+"_over") and s[k+"_ms"] <= d["limits"][k+"_ms"]]
             if spikes:
-                count = sum(s[key + "_over"] for s in spikes)
-                reason.add(f"P95 passed with {count:,} late {label} observations (peak {fmt(worst(spikes, key + '_max_ms'))} ms).")
-    if shifted:
-        reason.add("Frequency offsets were injected on purpose to check drift detection.")
-    if len(cases) != d["planned"]:
-        reason.add(f'Only {len(cases)} of {d["planned"]} trials finished.')
-    notes = f'<div class="why">{" ".join(sorted(reason))}</div>' if reason else ""
-    return (title_line + '<div class="limits">' + ' · '.join(setup) + '</div>'
-            + f'<div class="limits">Limits · {limits_text(d)}</div>' + "".join(table) + notes)
+                n = sum(s[k+"_over"] for s in spikes)
+                notes.add(f"P95 passed with {n} late {label} observations (peak {fmt(worst(spikes, k+'_max_ms'))} ms).")
+    return "".join(body) + '</tbody></table><div class="scope">' + ' '.join(sorted(notes)) + '</div>'
+
 
 
 LEVEL = {"pass": "Passed", "recovered": "Passed after changes", "fail": "Failed", "unknown": "Not verified"}
 SYMBOL = {"pass": "✓", "recovered": "↻", "fail": "×", "unknown": "?"}
-
-# Each message distinguishes a measured symptom from a suggested next step.
-FINDINGS = {
-    "Within limits": ("All checks passed", "Keep these settings."),
-    "Consumer delay": ("Result arrived late", "Reduce work per update or process fewer channels."),
-    "Missed updates": ("Updates were skipped", "Shorten the calculation or allow more time between updates."),
-    "Source drift": ("Sampling clock drifted", "Check the device clock. Resample a copy if necessary."),
-    "Stream skew": ("Signals did not line up", "Record a shared trigger on both devices."),
-    "Stamp jitter": ("Time stamps varied", "Check the original time stamps and the first few seconds."),
-    "Blocking read": ("Reader waited too long", "Read the available data immediately."),
-    "Link delay": ("Added delay exceeded the limit", "Check the delay with a wired connection."),
-    "Late delivery": ("Data arrived late", "Try smaller groups and compare wired and wireless delivery."),
-    "Discontinuity": ("Gap in the signal", "Mark the gap. Resume analysis with a complete window."),
-    "Changed signal": ("Signal values changed", "Check the channel order and data format."),
-    "Connection": ("Could not verify the connection", "Check that the sender is running and scan again."),
-    "CPU budget": ("Processor use too high", "Reduce processing or check for competing tasks."),
-    "Window incomplete": ("Window did not fill", "Increase the test duration."),
-    "Sync unverified": ("Timing reference missing or uncertain", "Check signal overlap and shared pulses."),
-    "Source time stamps": ("Invalid sample times", "Check time stamps and the device counter. Faster reads cannot repair sample order."),
-    "Clock alignment": ("Clocks disagree", "Check the reference clock and source time stamps."),
-    "Untested": ("Test incomplete", "Finish the remaining runs."),
-}
-
 
 def _indicator(p, d):
     a, limits = p["before"], d["limits"]
@@ -252,14 +144,14 @@ def _indicator(p, d):
     if cause == "Source drift" and (a["drift"] or 0) <= limits["drift_ms"]:
         return "ppm", "Rate error", limits["drift_ppm"], " ppm"
     indicators = {
-        "Source drift": ("drift", "Accumulated drift"), "Stream skew": ("sync", "Time between signals"),
+        "Source drift": ("drift", "Accumulated drift"), "Stream skew": ("sync", "Signal alignment"),
         "Stamp jitter": ("timestamp", "Time stamp error"), "Missed updates": ("skipped", "Skipped updates"),
         "Discontinuity": ("missing", "Missing samples"), "Changed signal": ("mismatches", "Changed rows"),
         "Consumer delay": ("result", "Time to result")}
     if cause in indicators:
         key, name = indicators[cause]
     elif cause == "Within limits" and a["sync"] is not None:
-        key, name = "sync", "Time between signals"
+        key, name = "sync", "Signal alignment"
     elif cause == "Within limits" and a["result"] is not None:
         key, name = "result", "Time to result"
     elif a["latency"] is None or ((a["age"] or 0) > limits["age_ms"] and a["latency"] <= limits["latency_ms"]):
@@ -292,20 +184,13 @@ def _change(p, d):
 
 
 def _finding(p, d):
-    title, tip = FINDINGS.get(p["cause"], ("Incomplete measurement", "Check the detailed results."))
-    if p["cause"] == "Consumer delay" and not any(d["processing"].get(k) for k in ("window_ms", "window_samples")):
-        title, tip = "Processing fell behind", "Reduce work per chunk or use a faster worker."
-    if p["level"] == "unknown" and p["cause"] == "Within limits":
-        title, tip = FINDINGS["Untested"]
-    if p["cause"] == "Missed updates":
-        tip = "Compare the read size with the update step. Check processing time too."
-    if p["cause"] == "Discontinuity" and d["mode"] == "real":
-        title, tip = "Irregular sample times", "Check the device counter before assuming data loss."
+    incomplete = p["level"] == "unknown" and p["cause"] == "Within limits"
+    title, tip = finding("Untested" if incomplete else p["cause"], d)
     change = _change(p, d)
     if p["level"] == "recovered":
         tip = "Confirm with a longer run." if p["cause"] != "Stamp jitter" else "Check startup delays too."
     if p["level"] == "fail" and p.get("remaining") not in (None, p["cause"]):
-        other, tip = FINDINGS.get(p["remaining"], ("Another check failed", tip))
+        other, tip = finding(p["remaining"], d)
         change += f" {other} on retry."
     return title, change, tip
 
@@ -338,9 +223,9 @@ def _table(d, points, many, *, combined=False):
         advice = (change + " " + tip).strip()
         label = _label(p, many)
         if combined:
-            label = escape(d.get("label") or ("Stress test" if d["test"] == "stress" else "Synchronization")) + " · " + label
+            label = _title(d) + " · " + label
         lines.append(f'<tr><td><strong>{label}</strong><small>{what}</small></td>'
-                     f'<td data-k="Target">{goal}</td><td data-k="First run">{first}</td>'
+                     f'<td data-k="Target">{goal}</td><td data-k="Baseline">{first}</td>'
                      f'<td data-k="Retry">{retry}</td><td>{_badge(p["level"])}</td></tr>')
         if p["level"] != "pass" and (combined or previous != (title, advice)):
             lines.append(f'<tr class="action"><td colspan="5"><b>{title}.</b> {advice}</td></tr>')
@@ -352,7 +237,7 @@ def _table(d, points, many, *, combined=False):
 
 def _wrap(body):
     return ('<table class="outcomes"><thead><tr><th>Setting &amp; check</th><th>Target</th>'
-            '<th>First run</th><th>Retry</th><th>Result</th></tr></thead><tbody>'
+            '<th>Baseline</th><th>Retry</th><th>Result</th></tr></thead><tbody>'
             + body + "</tbody></table>")
 
 
@@ -394,7 +279,7 @@ def _matrix(points, many):
 
 def _bars(points, d, line):
     """Plot baseline and retry on the same axis. Never impute a missing retry."""
-    axis = ("channels", "rate", "processing").index(line["axis"])
+    axis = AXES.index(line["axis"])
     points = sorted(points, key=lambda p: coordinates(p)[axis])
     key = next((k for k in ("result", "latency", "age") if all(
         p["before"].get(k) is not None for p in points)), None)
@@ -490,8 +375,13 @@ def _comparison(d, points, many):
 
 
 def _warnings(d):
-    rows = [s for c in d["cases"] + d.get("retests", []) for s in c["streams"]]
-    if not rows or d["mode"] != "real":
+    cases = d["cases"] + d.get("retests", [])
+    rows = [s for c in cases for s in c["streams"]]
+    if not rows:
+        return ""
+    if d["mode"] == "simulated":
+        if all(c["streams"] for c in cases) and all(s.get("reconstructed") for s in rows):
+            return '<div class="scope">✓ All sent samples and channel values matched on this computer.</div>'
         return ""
     notes = []
     if any(s.get("latency_ms") is None for s in rows):
@@ -510,7 +400,6 @@ def _warnings(d):
                 notes.append(f"Median read size exceeded the {fmt(step)}-sample step in {larger}/{len(grouped)} runs. "
                              "Try smaller sender chunks to reduce skipped updates.")
     return '<div class="scope">' + " ".join(notes) + '</div>' if notes else ""
-
 
 
 def _timing_counts(d):
@@ -533,83 +422,12 @@ def _timing_counts(d):
     return '<div class="scope">Runs over the time limit &nbsp; ' + ' &nbsp; | &nbsp; '.join(lines) + '</div>'
 
 
-def _overview(d, combined):
-    points = [dict(p, work_ms=p.get("work_ms", d["processing"]["delay_ms"])) for p in d["operating_points"]]
-    many = len({p["work_ms"] for p in points}) > 1
-    lines = list(comparisons(points))
-    # Prefer changes in outcome. Show all the controlled comparisons on demand.
-    lines.sort(key=lambda t: (not t["initial"]["reversal"], t["initial"]["first"] is None,
-                              t["initial"]["last"] is None))
-    title = "Stress test" if d["test"] == "stress" else "Synchronization"
-    if d["mode"] == "real" and len(points[0]["channels"]) == 1:
-        title = "Single signal test"
-    head = escape(d.get("label") or title)
-    if d["test"] == "sync":
-        for line in lines:
-            if len(points[0]["channels"]) > 1:
-                line["context"] = escape(points[0]["label"])
-    mode = "Local simulation" if d["mode"] == "simulated" else "Live LSL"
-    rule = "Worst peak" if d["strict_timing"] else "Worst p95 across streams and repeats"
-    if d["limits"].get("freshness"):
-        rule = "Worst absolute peaks for newest sample at read and completed results"
-    out = [f'<div class="trialtitle">{head}</div><div class="scope">{mode} · {_profile(d, many)}'
-           f' · {fmt(d["duration"])} s × {d["repeats"]} · {rule}</div>']
-    if d.get("archived"):
-        out.append('<div class="scope">Saved CSV · Original verdicts. Raw time stamps and waveforms were not available.</div>')
-    if not combined:
-        out.append(_warnings(d))
-    if lines:
-        # Distinguish an all-pass range from settings at which no test passed.
-        limit = 1 if combined or lines[0]["initial"]["last"] is not None else 2
-        for line in lines[:limit]:
-            out.append(f'<div class="trend"><strong>{line["context"]}</strong> · {describe(line)}</div>')
-    single = len(lines) == 1 and len(points) <= 12
-    if single and (not combined or many):
-        out.append(_bars(points, d, lines[0]))
-    dense = len(points) > (3 if combined else 6)
-    if (dense or many) and not single and d["test"] == "stress":
-        out.append(_matrix(points, many))
-    if dense:
-        # Keep a sample at each change in outcome and for each distinct failure.
-        selected = {}
-        for p in points:
-            key = p["level"], p["cause"], p["remaining"], _change(p, d)
-            if key not in selected or p["level"] == "pass":
-                selected[key] = p
-        focus = list(selected.values())
-    else:
-        focus = points
-    if len(focus) < len(points):
-        out.append('<div class="matrixlabel">Selected results · expand measurements for every setting</div>')
-    if combined and len(points) <= 3:
-        out = [_table(d, focus, many, combined=True)]
-    else:
-        out.append(_table(d, focus, many))
-    comparison = _comparison(d, points, many)
-    prominent = not combined and len(points) <= 4
-    if prominent:
-        out.append(comparison)
-        if d["mode"] == "real":
-            out.append(_timing_counts(d))
-    if not combined and len(points) == 1:
-        out.append(_checks(d, points[0]))
-    expanded = "".join(f'<p><b>{v["context"]}</b> · {describe(v)}</p>' for v in lines)
-    expanded += _table(d, points, many)
-    if not prominent:
-        expanded += _warnings(d) + comparison
-    if not prominent or d["mode"] != "real":
-        expanded += _timing_counts(d)
-    if not combined and d["mode"] == "simulated":
-        out.append('<div class="scope">These tests ran on one computer. Confirm the results on the actual network.</div>')
-    return "".join(out), f'<div class="trialtitle">{head}</div>' + expanded
-
-
 def _checks(d, p):
     """Show the other checks for a single setup without hiding group-level failures."""
     shown = _indicator(p, d)[0]
     rows = []
     for key, name, limit in [
-            ("sync", "Time between signals", "sync_ms"), ("drift", "Accumulated drift", "drift_ms"),
+            ("sync", "Signal alignment", "sync_ms"), ("drift", "Accumulated drift", "drift_ms"),
             ("latency", "Send to read", "latency_ms"), ("age", "Record to read", "age_ms"),
             ("result", "Record to result", "result_ms")]:
         if p["after"] and key in ("age", "result", "latency"):
@@ -621,7 +439,7 @@ def _checks(d, p):
         target = d["limits"][limit]
         a, b = p["before"][key], (p["after"] or {}).get(key)
         last = b if b is not None else a
-        width = 100 * last / max(target*1.25, last, .001)
+        width = 100 * max(0, last) / max(target*1.25, last, .001)
         state = "late" if last > target else "ok"
         values = fmt(a) + (" → " + fmt(b) if b is not None else "")
         rows.append(f'<div class="checkrow"><strong>{name}</strong><span class="meter">'
@@ -631,63 +449,116 @@ def _checks(d, p):
         return ""
     note = ('<p class="scope">Result time starts with the newest sample in each window and ends after processing.</p>'
             if d["processing"].get("window_ms") or d["processing"].get("window_samples") else "")
-    return ('<div class="matrixlabel">Other timing checks · measured vs target</div>'
+    return ('<div class="matrixlabel">Timing · measured vs limit</div>'
             + "".join(rows) + note)
 
 
-def _combine(runs, sections):
-    small, large = [], []
-    for d, section in zip(runs, sections):
-        if len(d["operating_points"]) > 3:
-            large.append(section)
-            continue
-        small.append(section)
-    heads = [_wrap("".join(small))] if small else []
-    return heads + large
+def _title(d):
+    if d.get("label"):
+        return escape(d["label"])
+    if d["test"] == "stress":
+        return "Stress test"
+    return "Single signal test" if len(d["operating_points"][0]["channels"]) == 1 else "Synchronization"
 
 
-def _operating_sheet(runs):
-    counts = Counter(p["level"] for d in runs for p in d["operating_points"])
-    legend = "".join(f'<span class="verdict {k}">{SYMBOL[k]} {counts[k]} {v}</span>'
-                     for k, v in LEVEL.items() if counts[k])
-    sections, numbers = zip(*(_overview(d, len(runs)>1) for d in runs))
-    if len(runs) > 1:
-        sections = _combine(runs, sections)
-        if all(d["mode"] == "simulated" for d in runs):
-            sections.insert(0, '<div class="scope">Local simulations · Confirm on the target network.</div>')
-    return (f'<div id="sheet"><div class="sheethead"><b><span>∿</span> LSL Bench</b>'
-            f'<div>TEST RESULTS</div></div><div class="visual"><div class="legendrow">{legend}</div>'
-            + "".join(sections) +
-            '<p class="foot">Each setting must pass every repeat. Times show the worst repeat. '
-            'Test between points before relying on a limit. '
-            'A retry is a new recording. A dash means no measurement.</p></div>'
-            '<details class="numeric"><summary>All measurements and trends by setting</summary>'
-            + "".join(numbers) + '</details></div>')
+def _overview(d, combined):
+    points = [dict(p, work_ms=p.get("work_ms", d["processing"]["delay_ms"])) for p in d["operating_points"]]
+    many = len({p["work_ms"] for p in points}) > 1
+    lines = sorted(comparisons(points), key=lambda t: (not t["initial"]["reversal"], t["initial"]["first"] is None))
+    if len(points[0]["channels"]) > 1:
+        for line in lines:
+            line["context"] = escape(points[0]["label"])
+    mode = "Local simulation" if d["mode"] == "simulated" else "Live LSL"
+    rule = "Largest delay" if d["strict_timing"] else "Worst p95 across signals and repeats"
+    if d["limits"].get("freshness"):
+        rule = "Peak time difference at read and result"
+    head = f'<div class="trialtitle">{_title(d)}</div>'
+    setup = f'{mode} · {_profile(d, many)} · {fmt(d["duration"])} s × {d["repeats"]} · {rule}'
+    if d.get("archived"):
+        setup += " · Saved CSV with original verdicts"
+    out = [head, f'<div class="scope">{setup}</div>']
+    details = []
+    trends = [f'<div class="trend"><strong>{v["context"]}</strong> · {describe(v)}</div>' for v in lines]
+    out.extend(trends[:1])
+    details.extend(trends[1:])
+    if len(lines) == 1:
+        line = lines[0]
+        if len(points) <= 12:
+            out.append(_bars(points, d, line))
+        else:
+            # One cell per measured value keeps a large sweep legible on a single page.
+            cells = "".join(f'<b class="{state}">{fmt(x)} {SYMBOL[state]}</b>' for x, state in line["rows"])
+            heading = {"channels": "Channels", "rate": "Sampling rate (Hz)", "processing": "Work per update (ms)"}
+            out.append(f'<div class="matrixlabel">{heading[line["axis"]]}</div>'
+                       f'<div class="matrix sweep">{cells}</div>')
+    elif d["test"] == "stress" and len(points) > 1:
+        out.append(_matrix(points, many))
+    if len(points) > 4:
+        # Keep one representative per outcome. The full table remains expandable.
+        chosen = {}
+        for p in points:
+            key = p["level"], p["cause"], p["remaining"], _change(p, d)
+            if key not in chosen or p["level"] == "pass":
+                chosen[key] = p
+        focus = list(chosen.values())
+        if len(focus) < len(points):
+            out.append('<div class="matrixlabel">Selected settings</div>')
+            details.append(_table(d, points, many))
+    else:
+        focus = points
+    out.append(_table(d, focus, many))
+    if len(points) == 1:
+        out.append(_checks(d, points[0]))
+    if combined and len(points) <= 3:
+        details.extend(out[1:])
+        out = [_table(d, points, many, combined=True)]
+    extra = details if combined or len(points) > 4 else out
+    extra.append(_comparison(d, points, many))
+    extra.append(_warnings(d))
+    details.append(_timing_counts(d))
+    return "".join(out), head + "".join(details) if any(details) else ""
 
 
 def sheet(runs):
-    if runs and all(d.get("operating_points") for d in runs):
-        return _operating_sheet(runs)
-    tally = Counter(c["status"] for d in runs for c in d["cases"])
-    planned = sum(d["planned"] for d in runs)
-    missing = planned - sum(tally.values())
-    stats = "".join(
-        f'<div class="stat {state}"><b>{n}</b>{label}</div>'
-        for state, n, label in [
-            ("planned", planned, "Planned trials"), ("pass", tally["pass"], "Passed"),
-            ("fail", tally["fail"], "Failed"), ("unknown", tally["unknown"] + missing, "Review / unfinished")
-        ])
-    rows = "".join(_overview(run, False)[0] if run.get("operating_points") else _section(run, i)
-                   for i, run in enumerate(runs, 1))
-    return f'''<div id="sheet">
-    <div class="sheethead"><b><span>∿</span> LSL Bench</b><div>PERFORMANCE REPORT &nbsp; / &nbsp; {len(runs)} {"TEST" if len(runs) == 1 else "TESTS"}</div></div>
-    <div class="sheettitle">Test summary</div>
-    <div class="stats">{stats}</div>
-    <div class="legend"><b>! Over target</b> &nbsp; · &nbsp; — Unavailable &nbsp; · &nbsp; All delays in ms &nbsp; · &nbsp; Worst observed value per column</div>
-    {rows}
-    <div class="sheetfoot">The totals count baseline trials. Arrows compare baseline and retry. Source rows count stream checks. A load passes only if every repeat passes.
-    Transit runs from push to read. Age starts at acquisition. Newest uses the last row of each read. Wait includes block assembly. Result age ends after processing.
-    A local simulation uses a shared clock. Open the detailed report for peak delays and corrections.</div></div>'''
+    """Use the same decision page in reports, saved summaries and the PDF."""
+    combined = len(runs) > 1
+    short, sections, details = [], [], []
+    counts = Counter()
+    for d in runs:
+        points = d.get("operating_points")
+        if not points:
+            sections.append(_archive(d))
+            continue
+        counts.update(p["level"] for p in points)
+        section, more = _overview(d, combined)
+        (short if combined and len(points) <= 3 else sections).append(section)
+        if more:
+            details.append(more)
+    if short:
+        sections.insert(0, _wrap("".join(short)))
+    if not counts:
+        tally = Counter(c["status"] for d in runs for c in d["cases"])
+        total = sum(d["planned"] for d in runs)
+        stats = [("planned", total, "Planned trials"), ("pass", tally["pass"], "Passed"),
+                 ("fail", tally["fail"], "Failed"),
+                 ("unknown", total - tally["pass"] - tally["fail"], "Review / unfinished")]
+        legend = "".join(f'<span class="verdict {k}"><b>{n}</b>{label}</span>' for k, n, label in stats)
+        sections.insert(0, '<div class="scope">! Over target · Times in ms</div>')
+    else:
+        legend = "".join(f'<span class="verdict {k}">{SYMBOL[k]} {counts[k]} {v}</span>'
+                         for k, v in LEVEL.items() if counts[k])
+    if any(d.get("status") == "cancelled" for d in runs):
+        legend += '<span class="verdict unknown">Stopped early</span>'
+    extra = ('<details class="numeric"><summary>All measurements and trends by setting</summary>'
+             + "".join(details) + '</details>') if details else ""
+    note = "Every repeat must pass. A retry is a new recording. A dash means no measurement."
+    if any(not d.get("strict_timing") and not d["limits"].get("freshness") for d in runs):
+        note += " The p95 is the time at the 95% mark when delays are sorted."
+    return ('<div id="sheet"><div class="sheethead"><b><span>∿</span> LSL Bench</b><div>TEST RESULTS</div></div>'
+            f'<div class="visual"><div class="legendrow">{legend}</div>' + "".join(sections)
+            + f'<div class="foot">{note}</div>'
+            + '</div>' + extra + '</div>')
+
 
 
 def standalone(runs):

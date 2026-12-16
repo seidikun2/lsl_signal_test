@@ -8,13 +8,13 @@ import uuid
 import numpy as np
 import pytest
 
-import bench
-from analysis import analyze
-from lessons import LESSONS, lesson
-from reception import capture
-from reconstruction import checks, retry_plan
-from settings import plan, read_config, validate
-from summary import compact, standalone
+from lslbench import bench
+from lslbench.analysis import analyze
+from lslbench.lessons import LESSONS, lesson
+from lslbench.reception import capture
+from lslbench.reconstruction import checks, retry_plan
+from lslbench.settings import plan, read_config, validate
+from lslbench.summary import compact, standalone
 
 
 def test_lessons_are_independent_and_real_inputs_ignore_simulation():
@@ -254,7 +254,7 @@ def test_live_retry_preserves_thresholds_and_prints_paired_differences(tmp_path,
     assert float(retry["delta_age_checked_ms"]) == 4
     assert int(retry["delta_skipped"]) == -2
 
-    from summary import load_run
+    from lslbench.summary import load_run
     folder = tmp_path / "csv_only"
     folder.mkdir()
     for name in ("config.json", "metrics.csv"):

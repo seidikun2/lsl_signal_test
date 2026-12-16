@@ -4,10 +4,10 @@ import threading
 
 import pytest
 
-import bench
-from lessons import lesson
-from settings import plan, validate
-from trends import boundary, comparisons, describe
+from lslbench import bench
+from lslbench.lessons import lesson
+from lslbench.settings import plan, validate
+from lslbench.trends import boundary, comparisons, describe
 
 
 def test_independent_slices_and_reversals():
@@ -77,3 +77,21 @@ def test_retry_keeps_cost_fixed_and_preserves_every_point(tmp_path, monkeypatch)
     assert "What this can affect" not in html and "Outside" not in html
     assert "Time to result" in html and "pull_chunk(timeout=0" in html
     assert "checked for data more often" in html
+
+
+def test_long_work_range_shows_every_value_without_repeating_the_grid(tmp_path, monkeypatch):
+    cfg = lesson("window")
+    cfg.update(repeats=1)
+    cfg["sweep"]["processing_ms"] = list(range(1, 21))
+
+    def measure(config, specs, cancel, progress):
+        s, = specs
+        row = dict(name=s["name"], count=200, status="pass", issues=[], result_ms=s["work_ms"])
+        return dict(status="pass", cleanup="clean", streams=[row], sync=dict(status="na", max_ms=None))
+
+    monkeypatch.setattr(bench, "run_case", measure)
+    bench.execute(validate(cfg), tmp_path, threading.Event(), lambda *_: None)
+    sheet = (tmp_path / "summary.html").read_text(encoding="utf-8")
+    assert sheet.count('class="matrix sweep"') == 1
+    assert all(f'<b class="pass">{n} ✓</b>' in sheet for n in range(1, 21))
+    assert "All measurements and trends by setting" in sheet

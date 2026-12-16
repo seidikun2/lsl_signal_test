@@ -1,9 +1,9 @@
 """Decision-level regression tests for the one-page handout."""
 import json
 
-from bench import failure, summarize
-from settings import read_config, validate
-from summary import compact, groups, load_run, standalone
+from lslbench.bench import failure, summarize
+from lslbench.settings import read_config, validate
+from lslbench.summary import compact, groups, load_run, standalone
 
 
 def sample(status="pass", name="EMG 01", age=4):

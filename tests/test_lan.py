@@ -6,9 +6,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from lan import broadcast
-from reception import capture, discover
-from settings import read_config
+from lslbench.lan import broadcast
+from lslbench.reception import capture, discover
+from lslbench.settings import read_config
 
 
 def test_broadcast_two_external_streams_without_instrumentation():

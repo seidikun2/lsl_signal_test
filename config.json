@@ -1,160 +1,26 @@
 {
-  "label": "",
-  "push_samples": 0,
-  "processing": {
-    "delay_ms": 1,
-    "block_samples": 1,
-    "window_samples": 0,
-    "pull_timeout_ms": 0,
-    "pull_max_samples": 0,
-    "window_ms": 1000,
-    "step_ms": 50
-  },
-  "strict_timing": false,
   "mode": "simulated",
   "test": "sync",
   "duration": 10,
   "repeats": 1,
+  "sweep": {"channels": [8, 16, 32, 64], "rates": [250, 500, 1000, 2000]},
+  "processing": {"window_ms": 1000, "step_ms": 50, "delay_ms": 1},
+  "recovery": {"enabled": true},
+  "limits": {"drift_ppm": 100, "drift_ms": 2, "latency_ms": 5, "age_ms": 15, "result_ms": 25, "sync_ms": 5, "timestamp_ms": 0.2},
   "senders": [
-    {
-      "name": "EEG",
-      "kind": "EEG",
-      "channels": 32,
-      "rate": 1000,
-      "offset_s": 0,
-      "ppm": 0
-    },
-    {
-      "name": "IMU",
-      "kind": "IMU",
-      "channels": 6,
-      "rate": 128,
-      "offset_s": 0.2,
-      "ppm": 0
-    },
-    {
-      "name": "EMG 01",
-      "kind": "EMG",
-      "channels": 1,
-      "rate": 512,
-      "offset_s": 0.4,
-      "ppm": 0
-    },
-    {
-      "name": "EMG 02",
-      "kind": "EMG",
-      "channels": 1,
-      "rate": 512,
-      "offset_s": 0.46,
-      "ppm": 0
-    },
-    {
-      "name": "EMG 03",
-      "kind": "EMG",
-      "channels": 1,
-      "rate": 512,
-      "offset_s": 0.52,
-      "ppm": 0
-    },
-    {
-      "name": "EMG 04",
-      "kind": "EMG",
-      "channels": 1,
-      "rate": 512,
-      "offset_s": 0.58,
-      "ppm": 0
-    },
-    {
-      "name": "EMG 05",
-      "kind": "EMG",
-      "channels": 1,
-      "rate": 512,
-      "offset_s": 0.64,
-      "ppm": 0
-    },
-    {
-      "name": "EMG 06",
-      "kind": "EMG",
-      "channels": 1,
-      "rate": 512,
-      "offset_s": 0.7,
-      "ppm": 0
-    },
-    {
-      "name": "EMG 07",
-      "kind": "EMG",
-      "channels": 1,
-      "rate": 512,
-      "offset_s": 0.76,
-      "ppm": 0
-    },
-    {
-      "name": "EMG 08",
-      "kind": "EMG",
-      "channels": 1,
-      "rate": 512,
-      "offset_s": 0.82,
-      "ppm": 0
-    },
-    {
-      "name": "EMG 09",
-      "kind": "EMG",
-      "channels": 1,
-      "rate": 512,
-      "offset_s": 0.88,
-      "ppm": 0
-    },
-    {
-      "name": "EMG 10",
-      "kind": "EMG",
-      "channels": 1,
-      "rate": 512,
-      "offset_s": 0.94,
-      "ppm": 0
-    },
-    {
-      "name": "Sensor",
-      "kind": "Sensor",
-      "channels": 1,
-      "rate": 50,
-      "offset_s": 1.0,
-      "ppm": 0
-    }
+    {"name": "EEG", "kind": "EEG", "channels": 32, "rate": 1000, "offset_s": 0},
+    {"name": "IMU", "kind": "IMU", "channels": 6, "rate": 128, "offset_s": 0.2},
+    {"name": "EMG 01", "kind": "EMG", "channels": 1, "rate": 512, "offset_s": 0.4},
+    {"name": "EMG 02", "kind": "EMG", "channels": 1, "rate": 512, "offset_s": 0.46},
+    {"name": "EMG 03", "kind": "EMG", "channels": 1, "rate": 512, "offset_s": 0.52},
+    {"name": "EMG 04", "kind": "EMG", "channels": 1, "rate": 512, "offset_s": 0.58},
+    {"name": "EMG 05", "kind": "EMG", "channels": 1, "rate": 512, "offset_s": 0.64},
+    {"name": "EMG 06", "kind": "EMG", "channels": 1, "rate": 512, "offset_s": 0.7},
+    {"name": "EMG 07", "kind": "EMG", "channels": 1, "rate": 512, "offset_s": 0.76},
+    {"name": "EMG 08", "kind": "EMG", "channels": 1, "rate": 512, "offset_s": 0.82},
+    {"name": "EMG 09", "kind": "EMG", "channels": 1, "rate": 512, "offset_s": 0.88},
+    {"name": "EMG 10", "kind": "EMG", "channels": 1, "rate": 512, "offset_s": 0.94},
+    {"name": "Sensor", "kind": "Sensor", "channels": 1, "rate": 50, "offset_s": 1.0}
   ],
-  "real": [],
-  "sweep": {
-    "ppm": 0,
-    "channels": [
-      8,
-      16,
-      32,
-      64
-    ],
-    "rates": [
-      250,
-      500,
-      1000,
-      2000
-    ]
-  },
-  "limits": {
-    "drift_ppm": 100,
-    "drift_ms": 2,
-    "latency_ms": 5,
-    "freshness": false,
-    "age_ms": 15,
-    "result_ms": 25,
-    "sync_ms": 5,
-    "timestamp_ms": 0.2
-  },
-  "recovery": {
-    "enabled": true,
-    "batch_samples": 0,
-    "cpu_percent": 0
-  },
-  "simulation": {
-    "link_ms": 0,
-    "jitter_periods": 0,
-    "skew_ms": 0
-  }
+  "real": []
 }

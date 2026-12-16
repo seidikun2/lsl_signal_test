@@ -5,8 +5,8 @@ import json
 import numpy as np
 import pytest
 
-from analysis import PLOT_POINTS, analyze
-from transmission import signal
+from lslbench.analysis import PLOT_POINTS, analyze
+from lslbench.transmission import signal
 
 LIMITS = dict(drift_ppm=100, drift_ms=2, latency_ms=5, age_ms=15, sync_ms=5)
 

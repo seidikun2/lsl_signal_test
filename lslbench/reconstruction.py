@@ -67,50 +67,85 @@ def evidence(cases, strict):
     return maxima
 
 
+# Each message distinguishes a measured symptom from a suggested next step.
+FINDINGS = {
+    "Within limits": ("All checks passed", "Keep these settings."),
+    "Consumer delay": ("Result arrived late", "Reduce work per update or process fewer channels."),
+    "Missed updates": ("Updates were skipped", "Try smaller sends or allow more time between updates."),
+    "Source drift": ("Sampling clock drifted", "Check the device clock. Resample a copy if necessary."),
+    "Stream skew": ("Signals did not line up", "Record a shared trigger on both devices."),
+    "Stamp jitter": ("Time stamps varied", "Compare the original and smoothed times."),
+    "Blocking read": ("Reader waited too long", "Read the available data immediately."),
+    "Link delay": ("Added delay exceeded the limit", "Check the delay with a wired connection."),
+    "Late delivery": ("Data arrived late", "Try smaller groups and compare wired and wireless delivery."),
+    "Discontinuity": ("Gap in the signal", "Mark the gap. Resume analysis with a complete window."),
+    "Changed signal": ("Signal values changed", "Check the channel order and data format."),
+    "Connection": ("Could not verify the connection", "Check that the sender is running and scan again."),
+    "CPU budget": ("Processor use too high", "Reduce processing or check for competing tasks."),
+    "Window incomplete": ("Window did not fill", "Increase the test duration."),
+    "Sync unverified": ("Timing reference missing or uncertain", "Check signal overlap and shared pulses."),
+    "Source time stamps": ("Invalid sample times", "Check time stamps and the device counter. Faster reads cannot repair sample order."),
+    "Clock alignment": ("Clocks disagree", "Check the reference clock and source time stamps."),
+    "Insufficient evidence": ("Incomplete measurement", "Check the detailed results."),
+    "Untested": ("Test incomplete", "Finish the remaining runs."),
+}
+
+
+def finding(cause, cfg):
+    """Use the same explanation in the exported settings and the report."""
+    if cause == "Consumer delay" and not any(cfg["processing"].get(k) for k in ("window_ms", "window_samples")):
+        return "Processing fell behind", "Reduce work per chunk or use a faster worker."
+    if cause == "Discontinuity" and cfg["mode"] == "real":
+        return "Irregular sample times", "Check the device counter before assuming data loss."
+    if cause == "Sync unverified" and cfg["mode"] == "simulated":
+        return "Not enough overlap", "Run for longer so the signals overlap."
+    return FINDINGS.get(cause, FINDINGS["Insufficient evidence"])
+
+
 def diagnose(cases, cfg):
     """Identify observable failure modes without guessing a physical root cause."""
+    if not cases:
+        return "Untested"
     p = cfg["processing"]
     rows = [s for c in cases for s in c["streams"]]
     issues = " ".join(msg for s in rows for msg in s["issues"])
     if any(not c["streams"] or c.get("cleanup") not in (None, "clean") for c in cases):
-        return "Connection", "Check the outlet ID and network. A reconnect cannot replay missed data."
+        return "Connection"
     if "No complete online window" in issues:
-        return "Window incomplete", "Use a longer trial so the first window can fill."
+        return "Window incomplete"
     if any(s.get("mismatches") for s in rows):
-        return "Changed signal", "Check the sender format and verify channel order."
+        return "Changed signal"
     if "Source timestamps" in issues:
-        return "Source time stamps", "Check sample order and the device counter before interpreting delays."
+        return "Source time stamps"
     if any(s.get("missing") or s.get("gaps") for s in rows):
-        return "Discontinuity", "Inspect counters and preserve gaps. Restart any affected analysis window."
+        return "Discontinuity"
     if "is negative" in issues or "Clock correction" in issues:
-        return "Clock alignment", "Verify source timestamps and align both computers before measuring time."
+        return "Clock alignment"
     if "Sampling rate error" in issues or "Accumulated drift" in issues:
-        return "Source drift", "Verify the device clock. Use a shared clock or resample a separate copy."
+        return "Source drift"
     if any(c["sync"]["status"] == "fail" for c in cases):
-        return "Stream skew", "Check signal path delays with shared pulses. Consider a wired trigger."
+        return "Stream skew"
     if any(c["sync"]["status"] == "unknown" and c["status"] == "unknown" for c in cases):
-        if cfg["mode"] == "real":
-            return "Sync unverified", "Record shared pulses on every device. Check the sampling resolution."
-        return "Sync unverified", "Increase trial length so the streams overlap."
+        return "Sync unverified"
     if "Timestamp error" in issues:
-        return "Stamp jitter", "Compare LSL smoothing with the raw reference, including startup peaks."
+        return "Stamp jitter"
     if any(s.get("skipped") or s.get("update_pending") for s in rows):
-        return "Missed updates", "Compare samples per read with samples per step, then inspect worker time."
+        return "Missed updates"
     if any(s.get("late_at_read") for s in rows) and "Result age" in issues:
-        return "Late delivery", "Some window endpoints were already late when read. Check sender batching."
+        return "Late delivery"
     if any(s.get("unfinished") or s.get("rejected") for s in rows) or "Result age" in issues:
-        return "Consumer delay", "Batch fixed costs only if permitted. Otherwise reduce work per input."
+        return "Consumer delay"
     if any(c.get("cpu_over") for c in cases):
-        return "CPU budget", "Reduce work or reserve more CPU. Faster polling can cost extra CPU."
+        return "CPU budget"
     if "Transport latency" in issues or "Sample age" in issues or "Prolonged gap" in issues:
         if cfg["mode"] == "simulated" and cfg["simulation"]["link_ms"]:
-            return "Link delay", "Compare native transit with the added delay. Test a wired link on site."
+            return "Link delay"
         if p["pull_timeout_ms"] and any(c.get("processing", p)["pull_timeout_ms"] for c in cases):
-            return "Blocking read", "Try nonblocking reads. Compare the oldest and newest samples in each batch."
-        return "Late delivery", "Check batching, scheduling and link load with a timed probe."
+            return "Blocking read"
+        return "Late delivery"
     if all(c["status"] == "pass" for c in cases):
-        return "Within limits", "Keep this setup and verify longer runs under representative load."
-    return "Insufficient evidence", "Inspect trial diagnostics and repeat with a continuous reference."
+        return "Within limits"
+    return "Insufficient evidence"
 
 
 def _grade(baseline, retries, expected):
@@ -147,10 +182,11 @@ def qualify(data, cfg, jobs, *, recorded=None):
             level = "fail"
         if recorded is not None:
             level = recorded[start + 1]
-        cause, advice = diagnose(before, cfg) if before else ("Untested", "Complete the baseline first.")
+        cause = diagnose(before, cfg)
+        _, advice = finding(cause, cfg)
         label = (f'{specs[0]["channels"]} ch × {specs[0]["rate"]:g} Hz' if len(specs) == 1
                  else f'{len(specs)} streams · {sum(s["channels"] for s in specs)} ch')
-        remaining = diagnose(after, cfg)[0] if after else None
+        remaining = diagnose(after, cfg) if after else None
         points.append(dict(label=label, work_ms=specs[0]["work_ms"], channels=[s["channels"] for s in specs],
                            rates=[s["rate"] for s in specs], rounds=rounds, level=level, cause=cause, advice=advice,
                            remaining=remaining, methods=after[0]["methods"] if after else [],

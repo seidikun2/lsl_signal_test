@@ -89,7 +89,7 @@ def build(dest, smoke):
             smoke_test(app, env)
         with ZipFile(archive, "w", compression=ZIP_DEFLATED) as z:
             z.write(app, app.name)
-            for name in ("README.txt", "network.md", "reconstruction.md"):
+            for name in ("README.txt", "network.md", "measurements.md"):
                 z.write(ROOT / "docs" / name, name)
             for profile in sorted((ROOT / "examples" / "processing").glob("*.json")):
                 z.write(profile, f"profiles/{profile.name}")
