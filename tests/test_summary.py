@@ -14,6 +14,9 @@ def sample(status="pass", name="EMG 01", age=4):
 
 
 def report(cfg, rows, status="pass"):
+    # These fixtures predate the optional persistence rule.
+    cfg = dict(cfg, limits=dict(cfg["limits"], latency_ms=5, age_ms=15, result_ms=25, freshness=False))
+    cfg["limits"].pop("persistence_ms", None)
     trial = dict(number=1, streams=rows, channels=1, rate=512, status=status,
                  sync=dict(status="na", max_ms=None))
     return dict(created="2026-03-03T00:00:00Z", duration=1, repeats=cfg["repeats"],

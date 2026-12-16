@@ -20,6 +20,20 @@ There are 24 intervals between these samples. Groups leave every 50 ms. Delivery
 
 **Live LSL → Measure for 3 s** shows typical reads before processing. One read may split or combine sends. Recording-to-app estimates use device timestamps adjusted to the receiver clock. Isolating send-to-app time requires a separate send timestamp.
 
-**Flag pauses over** only sets an alert. At 20 updates/s, 50 ms spans one update and 200 ms spans four. Choose the longest interruption your app can tolerate.
+## When does a delay fail?
+
+The default flags gaps over 50 ms, delivery over 250 ms and feedback over 500 ms. A window is timed from its most recent sample. The requested update interval is rounded to whole samples at each rate. A gap starts counting against tolerance once it exceeds 50 ms. A good observation ends a sequence.
+
+- **Brief** · Counted and shown. Recording continues.
+- **Failed** · One sequence lasts 3 s, or more than 5% of observations are late (at least three). This frequency rule is a Bench default. Each signal, check and repeat is independent.
+- **Review** · The test ends before recovery is confirmed.
+
+Set **Continuous delay limit** to 0 for immediate failure. Older profiles without this setting keep their original rules. Lost data, clock drift and alignment are checked separately.
+
+## Choosing a loop
+
+Every 50 ms means 20 updates/s. A result in 70 ms meets a 500 ms deadline but misses one cycle. The report counts skipped updates as misses. It shows the worst coverage and the 95th percentile of each time separately.
+
+A retry records again at the same limits. For a passing window test with at least 20 outputs per signal and no skips, the suggested feedback limit rounds the observed peak up to a whole millisecond. Confirm it in a longer run. Your application sets the acceptable delay.
 
 [How pylsl reads data](https://github.com/labstreaminglayer/pylsl/blob/main/src/pylsl/inlet.py#L339-L369)

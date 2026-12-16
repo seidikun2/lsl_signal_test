@@ -103,6 +103,19 @@ function breakdown(v){
 function showMeasures(s,r,c,retry){
   const q=D.strict_timing?'_max_ms':'_ms';
   const lines=[];
+  const timed=L.persistence_ms!=null;
+  const checks={pause:'Delivery gaps',age:'Recording to app',latency:'Send to app',result:'Feedback',skipped:'Skipped updates'};
+  for(const [key,name] of Object.entries(checks)){
+    const a=s?.timing?.[key], b=r?.timing?.[key];
+    if(!a?.late&&!b?.late)continue;
+    const describe=x=>x?`${fmt(x.late)}/${fmt(x.total)} · ${x.state}`:'—';
+    row(name+' · affected','Per signal',a,b,describe);
+    row(name+' · episodes','For reference',a?.episodes,b?.episodes,n=>fmt(n));
+    row(name+' · longest episode',L.persistence_ms?'Below '+ms(L.persistence_ms):'None',a?.longest_ms,b?.longest_ms);
+  }
+  row('Target update interval','Plan',s?.loop_ms,r?.loop_ms);
+  const met=v=>v?.loop_due?100*v.loop_met/v.loop_due:null;
+  row('Results within one update','100% ideal',met(s),met(r),n=>n==null?'—':fmt(n,2)+'%');
   function row(name,goal,v,w,format=ms,limit=null){
     if(v==null&&w==null)return;
     const tr=document.createElement('tr');
@@ -123,17 +136,18 @@ function showMeasures(s,r,c,retry){
   row('Typical time between reads with data','Median',s?.typical_gap_ms,r?.typical_gap_ms);
   row('Longest time between reads with data','For reference',s?.longest_gap_ms,r?.longest_gap_ms);
   row('Longest wait including start and end',limit?max(limit):'For reference',s?.max_silence_ms,r?.max_silence_ms,ms,limit);
-  row('Pauses over the limit','0',s?.pauses_over,r?.pauses_over,count,0);
+  if(!timed)row('Pauses over the limit','0',s?.pauses_over,r?.pauses_over,count,0);
   for(const [key,name] of [['latency','Send to app'],['age','Recording to app'],['result','Recording to feedback'],['timestamp','Time stamp error']]){
-    const fresh=L.freshness&&(key==='age'||key==='result');
+    const fresh=L.check_delays!==false&&L.freshness&&(key==='age'||key==='result');
     const score=v=>v?.[key+'_checked_ms']??v?.[key+q];
     const label=fresh&&key==='age'?'Latest in read → app':name;
-    const rule=fresh?'absolute peak':D.strict_timing?'peak':'p95';
+    const peak=D.strict_timing||timed&&key!=='timestamp'&&L.check_delays!==false;
+    const rule=fresh?'absolute peak':peak?'peak':'p95';
     const enforce=key==='timestamp'||L.check_delays!==false;
     row(label+' · '+rule,enforce?max(L[key+'_ms']):'For reference',score(s),score(r),ms,enforce?L[key+'_ms']:null);
-    if(fresh||D.strict_timing)
+    if(fresh||peak)
       row(name+' · p95','For reference',s?.[key+'_ms'],r?.[key+'_ms']);
-    if(!D.strict_timing&&!fresh)
+    if(!peak&&!fresh)
       row(name+' · peak','For reference',s?.[key+'_max_ms'],r?.[key+'_max_ms']);
     if(key==='age'){
       row('Latest in read → app · p95','For reference',s?.newest_age_ms,r?.newest_age_ms);
@@ -159,13 +173,14 @@ function showMeasures(s,r,c,retry){
   row('Largest gap between signals',max(L.sync_ms),c.sync.max_ms,retry?.sync.max_ms);
   if(!sim)row('Upper bound from sample spacing',max(L.sync_ms),c.sync.upper_ms,retry?.sync.upper_ms);
   for(const [key,name] of [['missing','Missing samples'],['mismatches','Changed samples'],['repeats','Repeated time stamps'],['regressions','Backward time stamps'],['gaps','Long sample intervals'],['skipped','Skipped updates'],['unfinished','Unfinished samples'],['rejected','Rejected samples']])
-    row(name,'0',s?.[key],r?.[key],count,0);
+    if(key!=='skipped'||!timed)row(name,'0',s?.[key],r?.[key],count,0);
   row('Processor use (% of one core)',D.recovery.cpu_percent?'≤ '+fmt(D.recovery.cpu_percent):'For reference',c.cpu_percent,retry?.cpu_percent,count);
   const box=$('#measurements');
   box.innerHTML='<div class="scroll"><table><thead><tr><th>Measurement</th><th>Target</th><th>Baseline</th><th>Retry</th><th>Change</th></tr></thead><tbody></tbody></table></div>';
   box.querySelector('tbody').append(...lines);
   box.prepend(text('p','One read is what LSL gives the app at once. It may split or combine sends. Oldest and latest refer to recording order within that read.'));
   if(!sim&&(s&&!s.timed||r&&!r.timed))box.prepend(text('p','Send to app is unavailable without a send time stamp. Recording to app includes device buffering. Network time alone is unknown.'));
+  if(timed)box.append(text('p','Affected counts are per check. A good observation ends an episode. A red peak marks a limit crossing. The episode duration and frequency determine the verdict.'));
   if(retry)box.append(text('p','Change = retry minus first run. A negative time means a shorter delay. Each run captured new data.'));
   if(s?.skipped||r?.skipped)box.append(text('p','A single read can cross two update steps. The latest-window worker uses only the newest window. Skipping a calculation does not prove that samples were lost.'));
   if(L.check_delays!==false&&L.freshness)box.append(text('p','Both early and late times count. Read checks use the most recent measurement in each read. All completed results are checked separately.'));
@@ -261,7 +276,7 @@ function plots(){
     (g.result_age?chart('Feedback delay · ms',g.work_time||g.time,[
       {name:'Recording to feedback',values:g.result_age,color:'#c23856'},
       {name:'Waiting',values:g.queue,color:'#e69729'},
-      {name:'Work',values:g.service,color:'#178578'}]):'')+
+      {name:'Work',values:g.service,color:'#178578'}],L.check_delays!==false?L.result_ms:undefined):'')+
     chart('Accumulated drift · ms',g.time,[{name:'Nominal elapsed − observed elapsed',values:g.drift,color:'#704de6'}])+
     `<p class="fine">${s.repeats||s.regressions?'Invalid timestamp order. Horizontal positions follow sample order. ':''}Times relative to this stream. ${sim?'Matching traces overlap. ':''}The signal shows a short window. Timing covers the run.${zoom>1?' Zoom ×'+zoom+'.':''}</p>`;
 }

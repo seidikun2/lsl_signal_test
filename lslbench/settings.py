@@ -77,6 +77,8 @@ def validate(config):
         raise ValueError("Choose how to check read and result times.")
     cfg["limits"]["freshness"] = limits.get("freshness", False)
     # Older profiles used the 250 ms / four-sample continuity guard and separate deadlines.
+    if "persistence_ms" in limits:
+        cfg["limits"]["persistence_ms"] = number(limits["persistence_ms"], "Continuous delay (ms)", 0, 60000)
     if "max_gap_ms" in limits:
         cfg["limits"]["max_gap_ms"] = number(limits["max_gap_ms"], "Maximum wait for data (ms)", .01, 3600000)
     if type(limits.get("check_delays", True)) is not bool:
@@ -101,6 +103,8 @@ def validate(config):
         cfg["processing"].update(window_ms=window_ms, step_ms=number(
             processing.get("step_ms", 50), "Update interval (ms)", .01, window_ms))
     cfg["strict_timing"] = config.get("strict_timing", False)
+    if cfg["strict_timing"] and "persistence_ms" in cfg["limits"]:
+        cfg["limits"]["persistence_ms"] = 0
     cfg["push_samples"] = number(config.get("push_samples", 0), "Sender group size (samples)", 0, 4096, integer=True)
     cfg["sweep"]["ppm"] = number(grid.get("ppm", 0), "Sweep drift (ppm)", -50000, 50000)
     cfg["limits"]["result_ms"] = number(limits.get("result_ms", 25), "Result age limit (ms)", 0, 1e6)

@@ -67,7 +67,7 @@
                 <small>Work per signal. Enter 1 5 10 to test three loads.</small>
               </label>
               <label>Flag pauses over (ms)<input id="pause" type="number" step="any" min="0.01" max="3600000" required>
-                <small>An alert for gaps in delivery. It adds no delay.</small>
+                <small>Time without new data. It adds no delay.</small>
               </label>
             </div>
             <div id="budget" aria-live="polite">
@@ -145,21 +145,23 @@
           </div>
           <label class="check"><input id="retry" type="checkbox">Retry failed settings with fixes</label>
           <details id="criteria">
-            <summary>Other checks <small id="targets"></small></summary>
+            <summary>Timing and quality <small id="targets"></small></summary>
             <div class="objectives">
-              <p>These checks catch drift, missing samples, missed updates and signals that do not line up.</p>
-              <label class="check"><input type="checkbox" id="extraLimits">Also enforce delay limits</label>
+              <label>Continuous delay limit (ms)<input id="persistence" type="number" min="0" max="60000" step="any" placeholder="Original rule">
+                <small id="policy"></small>
+              </label>
+              <label class="check"><input type="checkbox" id="extraLimits">Check delivery and feedback</label>
               <div id="deadlines" class="fields">
-                <p>A steady stream can still arrive late. Use these limits if your application has a feedback deadline.</p>
+                <p>Choose the maximum time from recording to the app and to a finished result.</p>
                 <div class="pair"><button id="benchPreset">15 / 25 ms</button><button id="freshPreset">250 / 500 ms</button></div>
                 <label>Which samples count?
-                  <select id="timingRule"><option value="all">All samples</option><option value="fresh">Most recent reading in each group</option></select>
+                  <select id="timingRule"><option value="all">All samples</option><option value="fresh">Latest sample in each read</option></select>
                 </label>
                 <p id="ruleHint"></p>
               </div>
               <div id="limits"></div>
               <label class="check"><input type="checkbox" id="strict"><span id="strictText"></span></label>
-              <p id="deadlineHelp">The recording clock starts when the sensor takes the sample. Feedback includes waiting and calculation.</p>
+              <p id="deadlineHelp">Feedback includes delivery, waiting and calculation. A larger limit does not speed them up.</p>
             </div>
           </details>
           <label class="optional">Test name <span>(optional)</span><input id="label" maxlength="48" placeholder="e.g. Lab Wi-Fi"></label>

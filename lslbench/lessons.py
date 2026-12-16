@@ -34,7 +34,7 @@ def lesson(key):
                recovery=dict(enabled=True), push_samples=0, strict_timing=False)
     # These demonstrations intentionally grade delay separately from interruptions.
     cfg["limits"].pop("max_gap_ms", None)
-    cfg["limits"]["check_delays"] = True
+    cfg["limits"].update(check_delays=True, freshness=False, age_ms=15, latency_ms=5, result_ms=25)
     if key == "window":
         cfg.update(processing=dict(delay_ms=10, window_ms=1000, step_ms=50))
     elif key == "capacity":

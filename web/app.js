@@ -73,22 +73,32 @@ function showTargets(){
   const result=$('#workMode').value==='read'?'':' · feedback '+target(l.result_ms);
   const enabled=l.check_delays;
   $('#extraLimits').checked=enabled;
-  $('#targets').textContent=enabled?(fresh||cfg.strict_timing?'Peak · ':'')+'Recording to app '+target(l.age_ms)+result:'Signal quality and missed updates';
-  $('#deadlines').hidden=$('#deadlineHelp').hidden=$('#strict').parentElement.hidden=!enabled;
+  const timed=l.persistence_ms!=null;
+  const policy=timed?(l.persistence_ms?'Continuous for '+target(l.persistence_ms):'Any delay'):'Original rule';
+  $('#targets').textContent=policy+(enabled?' · app '+target(l.age_ms)+result:'');
+  $('#policy').textContent=timed?'0 flags any overrun. Otherwise, brief delays are allowed. More than 5% late fails too, with two exceptions allowed per check.':
+    'Original peak or percentile rules. Enter 3000 to allow brief delays.';
+  $('#deadlines').hidden=$('#deadlineHelp').hidden=!enabled;
+  $('#strict').parentElement.hidden=timed||!enabled;
   for(const key of ['age_ms','latency_ms','result_ms']){
     const field=$('[data-limit="'+key+'"]');
     if(field)field.parentElement.hidden=!enabled||(key==='result_ms'&&$('#workMode').value==='read');
   }
   $('#timingRule').value=fresh?'fresh':'all';
-  $('#ruleHint').textContent=fresh?
-    'Check the most recent reading in each group and every result. Early and late times both count.':
+  $('#ruleHint').textContent=timed?'Loss, drift and alignment still have separate checks.':fresh?
+    'Check the most recent sample in each read and every result. Early and late times both count.':
     (cfg.strict_timing?'Check the largest delay in each run.':'Use p95, the time at the 95% mark when delays are sorted. A few can be slower.');
   $('#strictText').textContent=fresh?'Use peaks for other delays too':'Fail on any delay above its limit';
 }
 $('#extraLimits').onchange=e=>{cfg.limits.check_delays=e.target.checked;updatePlan()};
 $('#timingRule').onchange=e=>{cfg.limits.freshness=e.target.value==='fresh';showTargets()};
 function preset(freshness,age_ms,result_ms){
-  Object.assign(cfg.limits,{freshness,age_ms,result_ms});
+  Object.assign(cfg.limits,{freshness,age_ms,result_ms,latency_ms:freshness?250:5});
+  if(freshness&&cfg.limits.persistence_ms==null){
+    cfg.limits.persistence_ms=3000;
+    $('#persistence').value='3000';
+    cfg.strict_timing=$('#strict').checked=false;
+  }
   for(const field of $('#limits').querySelectorAll('input'))field.value=cfg.limits[field.dataset.limit];
   updatePlan();
 }
@@ -116,6 +126,7 @@ function updatePlan(){
   $('#workStep').textContent=byTime?'Update every (ms)':windowed?'New samples per update':'Samples per calculation';
   inputError='';
   try{
+    if(!$('#persistence').validity.valid)throw Error('Use 0 to 60,000 ms for continuous delays.');
     if(!$('#pause').validity.valid||!$('#pause').value)throw Error('Enter a positive pause limit in milliseconds.');
     if(!$('#duration').value||!$('#duration').validity.valid)throw Error('Use 1 to 3,600 seconds per run.');
     if(!$('#repeats').value||!$('#repeats').validity.valid)throw Error('Choose 1 to 50 repeats.');
@@ -213,6 +224,15 @@ function render(){
   const oldRates=stress()?cfg.sweep.rates:senders().map(v=>v.rate);
   $('#pause').value=cfg.limits.max_gap_ms??Math.max(250,4000/Math.min(...oldRates));
   $('#pause').oninput=e=>{cfg.limits.max_gap_ms=e.target.valueAsNumber;updatePlan()};
+  $('#persistence').value=cfg.limits.persistence_ms??'';
+  $('#persistence').oninput=e=>{
+    if(e.target.value==='')delete cfg.limits.persistence_ms;
+    else{
+      cfg.limits.persistence_ms=e.target.valueAsNumber;
+      cfg.strict_timing=$('#strict').checked=false;
+    }
+    updatePlan();
+  };
   $('#retry').checked=cfg.recovery.enabled;
   $('#retry').onchange=e=>{cfg.recovery.enabled=e.target.checked;updatePlan()};
   $('#strict').checked=cfg.strict_timing;

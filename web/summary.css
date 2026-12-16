@@ -111,3 +111,17 @@ body.brief{background:#f2f4f9;margin:0;font:14px 'Segoe UI',Arial,sans-serif}
  #sheet .delta :is(td,th){padding:4px}
  .columns.paired i{font-size:9px}
 }
+
+.cycle{margin:12px 0;padding:12px 14px;background:#f4f6fb;border-radius:10px;line-height:1.55}
+.cycleRow{display:grid;grid-template-columns:58px 1fr 62px minmax(46%,auto);align-items:center;gap:12px;margin:6px 0}
+.cycleRow b:nth-child(3){text-align:right}
+.cycleRow span{background:#e2e6ef;height:9px;border-radius:6px;overflow:hidden}
+.cycleRow i{display:block;height:100%;background:#05927b}
+.cycle small{color:#54617e;font-size:.94em}
+#sheet .caution{background:#d38728}
+#sheet .briefdelay{color:#985608}
+@media screen and (max-width:740px){
+ .cycleRow{grid-template-columns:58px 1fr 64px;gap:3px}
+ .cycleRow div{grid-column:1/-1}
+}
+@media print{.cycle{padding:7px 10px;margin:5px 0}.cycleRow{margin:1px 0}}

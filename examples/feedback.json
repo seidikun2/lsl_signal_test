@@ -1,0 +1,15 @@
+{
+  "label": "Can feedback keep up with a 50 ms loop?",
+  "mode": "simulated",
+  "test": "sync",
+  "duration": 6,
+  "repeats": 2,
+  "senders": [{"name": "EEG", "kind": "EEG", "channels": 64, "rate": 500}],
+  "processing": {"window_ms": 1000, "step_ms": 50, "delay_ms": 8, "pull_timeout_ms": 100},
+  "recovery": {"enabled": true},
+  "limits": {
+    "max_gap_ms": 50, "persistence_ms": 3000, "freshness": true, "check_delays": true,
+    "latency_ms": 250, "age_ms": 250, "result_ms": 500,
+    "drift_ppm": 100, "drift_ms": 2, "sync_ms": 5
+  }
+}

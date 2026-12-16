@@ -56,7 +56,8 @@ def write_csv(directory, data):
                "latency_checked_ms", "age_checked_ms", "result_checked_ms", "read_to_result_ms", "late_at_read",
                "gaps", "repeats", "regressions", "steps_in_same_read", "cleanup",
                "silence_limit_ms", "typical_gap_ms", "longest_gap_ms", "pauses_over",
-               "oldest_at_read_ms", "latest_at_read_ms"]
+               "oldest_at_read_ms", "latest_at_read_ms", "loop_ms", "loop_met", "loop_due",
+               "loop_arrival_ms", "persistence_ms", "timing_json"]
     columns.extend("delta_" + key for key in compared)
     with (directory / "metrics.csv").open("w", newline="", encoding="utf-8-sig") as file:
         csvout = csv.writer(file)
@@ -74,6 +75,9 @@ def write_csv(directory, data):
                            pull_timeout_ms=policy.get("pull_timeout_ms"), block_samples=policy.get("block_samples"),
                            window_ms=policy.get("window_ms"), step_ms=policy.get("step_ms"))
                 row.update(stream, cleanup=case.get("cleanup"))
+                row["persistence_ms"] = data["limits"].get("persistence_ms")
+                if "timing" in stream:
+                    row["timing_json"] = json.dumps(stream["timing"], separators=(",", ":"))
                 if row["phase"] == "reconstruction":
                     prior = original.get((case["number"], stream.get("name")), {})
                     for key in compared:

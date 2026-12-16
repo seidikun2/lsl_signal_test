@@ -6,6 +6,7 @@ import math
 
 import numpy as np
 
+from lslbench.timing import episodes, missed_updates
 from lslbench.transmission import frequency, sample_count, signal
 
 PLOT_POINTS = 2000
@@ -117,6 +118,21 @@ def _stream(s, simulated, limits, strict_timing=False):
             if r["first_violation_s"] is None or when < r["first_violation_s"]:
                 r.update(first_violation_s=float(when), first_violation=reason)
 
+    tolerance = limits.get("persistence_ms")
+    if tolerance is not None:
+        tolerance = 0 if strict_timing else tolerance
+        r["timing"] = {}
+
+    def record(key, stats, reason, when=None):
+        if stats is None:
+            issue("Update schedule could not be verified.", status="unknown")
+            return
+        r["timing"][key] = stats
+        if stats["state"] in ("persistent", "frequent", "strict"):
+            issue(reason, when)
+        elif stats["state"] == "unresolved":
+            issue("Recording ended before timing returned to normal.", status="unknown")
+
     # Offset estimates are for the receiver clock only. Changes in clock correction
     # should never introduce apparent drift or jitter into the source time base.
     clock = _acquisition(s) if simulated else stamps
@@ -149,14 +165,20 @@ def _stream(s, simulated, limits, strict_timing=False):
             keep = _overview_indices(len(intervals), intervals)
             pauses = dict(gap_time=_numbers(arrivals[1:][keep]), gap_ms=_numbers(intervals[keep]))
         # Also catch a source that is silent during startup or stops before the end.
-        gaps = np.diff(np.r_[0, arrivals, s["duration"]])
+        # A simulated read can complete during the drain after recording stops.
+        boundaries = np.r_[0, arrivals, max(arrivals[-1], s["duration"]) if n else s["duration"]]
+        gaps = np.diff(boundaries)
         r["max_silence_ms"] = float(gaps.max() * 1000)
         prolonged = gaps > allowance + resolution
         r["pauses_over"] = int(prolonged.sum())
-        if n and prolonged.any():
-            after = int(prolonged.argmax())
-            when = arrivals[after - 1] if after else 0
-            issue("Prolonged gap between deliveries.", when + allowance)
+        if n:
+            start = boundaries[:-1] + allowance
+            when = start[prolonged.argmax()]
+            if tolerance is not None:
+                record("pause", episodes(prolonged, start, boundaries[1:], tolerance),
+                       "Prolonged gap between deliveries.", when)
+            elif prolonged.any():
+                issue("Prolonged gap between deliveries.", when)
     if not simulated:
         if not np.isfinite(s["correction"]).all():
             issue("Clock correction is unavailable.", status="unknown")
@@ -236,7 +258,8 @@ def _stream(s, simulated, limits, strict_timing=False):
         if fresh and endpoints is not None:
             checked = checked[endpoints]
             title = "Sample age at the end of a read"
-        peak = strict_timing or fresh
+        timed = tolerance is not None and key != "timestamp"
+        peak = strict_timing or fresh or timed
         score = float(np.nanmax(checked)) if peak else r[key + "_ms"]
         if key in ("age", "latency", "result") and not check_delays:
             return
@@ -244,7 +267,17 @@ def _stream(s, simulated, limits, strict_timing=False):
         limit = limits.get(key + "_ms", 25) + resolution * 1000
         over = checked > limit
         r[key + "_over"] = int(over.sum())
-        if score > limit:
+        if timed:
+            # Count only completed calculations. Unfinished work has its own hard check.
+            valid = np.isfinite(checked)
+            observations = finished if key == "result" else received
+            if fresh and endpoints is not None:
+                observations = observations[endpoints]
+            at = observations[valid] - s["start"]
+            until = np.r_[at[1:], max(at[-1], s["duration"])]
+            stats = episodes(over[valid], at, until, tolerance)
+            record(key, stats, f"{title} exceeds the limit.", at[over[valid].argmax()])
+        elif score > limit:
             first = over.argmax()
             if fresh and endpoints is not None:
                 first = endpoints[first]
@@ -316,7 +349,11 @@ def _stream(s, simulated, limits, strict_timing=False):
                      processed=None, unfinished=None, pending_at_end=None)
             if done.sum() > 1:
                 r["update_period_ms"] = float(np.median(np.diff(finished[done])) * 1000)
-            if s["skipped"]:
+            if tolerance is not None and r["step_samples"] and done.any():
+                stats = missed_updates(np.flatnonzero(done), r["window_samples"], r["step_samples"],
+                                       s["skipped"], rate, tolerance)
+                record("skipped", stats, "Online processing skipped scheduled updates.")
+            elif s["skipped"]:
                 issue("Online processing skipped one or more complete update intervals.")
             if s["update_pending"]:
                 issue("An online window was still pending after the drain window.")
@@ -351,6 +388,15 @@ def _stream(s, simulated, limits, strict_timing=False):
     if waiting is not None and np.isfinite(waiting + service).any():
         reliable = (result_age is not None and ordered and np.all(np.diff(local) > 0)
                     and np.all(age >= 0))
+        if latest and r["step_samples"]:
+            interval = 1000 * r["step_samples"] / rate
+            r["loop_ms"] = interval
+            if reliable:
+                # A cycle starts at the most recent measurement in the window. Skips
+                # count against coverage even when every published result was fast.
+                r["loop_met"] = int((result_age[done] <= interval + resolution * 1000).sum())
+                r["loop_due"] = r["updates"] + r["skipped"] + int(r["update_pending"])
+                r["loop_arrival_ms"] = float(np.percentile(age[done], 95))
         i = int(np.nanargmax(result_age if reliable else waiting + service))
         parts = {}
         if reliable:

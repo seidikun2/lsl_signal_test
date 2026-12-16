@@ -24,13 +24,15 @@ The browser opens locally. For a first test, keep **Synchronization** and press 
 | Processing time | 1 ms | Simulated work per signal per update. Enter `1 5 10` to test three loads. |
 | Flag pauses over | 50 ms | Flag a longer pause on any signal. Raising the limit leaves delivery unchanged. |
 
-The default uses the last second of data every 50 ms. Leave **Receiver settings** on **Auto** and **0 ms** to read available data immediately.
+The default updates a one-second window every 50 ms. **Timing and quality** allows 250 ms to reach the app and 500 ms to finish feedback. Brief delays are counted. [See how repeated delays are graded](docs/measurements.md#when-does-a-delay-fail).
 
 For a live signal, choose **Measure for 3 s** to see how much arrives together and estimate delivery time. The preview saves nothing.
 
 ## Results
 
-Open **View report** to zoom in, compare retries and inspect LSL examples. Under **Reports**, select tests and choose **One-page summary → Print / Save PDF**.
+**View report** compares normal operation with a fresh recording after changes. Check the percentage of results ready within one update. [Example PDF](examples/feedback.pdf) · [Test the same 100 ms read wait](examples/feedback.json).
+
+Under **Reports**, select tests and choose **One-page summary → Print / Save PDF**.
 
 [![Simulated test at 500 Hz. Work up to 23 ms passed, 24 ms passed on retry and 25 ms failed.](examples/results.png)](examples/results.pdf)
 

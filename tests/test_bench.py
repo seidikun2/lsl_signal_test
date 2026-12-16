@@ -140,10 +140,13 @@ def test_example_in_quick_start_covers_the_reported_settings():
 
 def test_default_wait_and_backward_compatible_profiles():
     limits = read_config()["limits"]
-    assert limits["max_gap_ms"] == 50 and limits["check_delays"] is False
-    old = {key: value for key, value in limits.items() if key not in ("max_gap_ms", "check_delays")}
+    assert limits["max_gap_ms"] == 50 and limits["check_delays"] and limits["freshness"]
+    assert limits["age_ms"] == 250 and limits["result_ms"] == 500
+    assert limits["persistence_ms"] == 3000
+    old = {key: value for key, value in limits.items() if key not in ("max_gap_ms", "check_delays", "persistence_ms", "freshness")}
     legacy = validate(dict(read_config(), limits=old))
     assert legacy["limits"]["check_delays"] and "max_gap_ms" not in legacy["limits"]
+    assert "persistence_ms" not in legacy["limits"] and not legacy["limits"]["freshness"]
     for change in ({"max_gap_ms": 0}, {"max_gap_ms": -50}, {"check_delays": "no"}):
         with pytest.raises(ValueError):
             validate(dict(read_config(), limits={**limits, **change}))

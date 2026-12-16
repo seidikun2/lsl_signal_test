@@ -18,6 +18,12 @@
 <p>All 25 travel together. The oldest waits for the other 24, adding 48 ms. The latest can leave immediately. Delivery can add time to both.</p>
 <p><b>Processing time</b> · Enter the work your app does per signal per update.</p>
 <p><b>Flag pauses over</b> · Set the longest pause your app allows per signal. At 20 updates/s, 50 ms is one update and 200 ms is four. A larger limit only changes the alert.</p>
+<details><summary>When does a delay cause a failure?</summary>
+<p><b>One late read</b> · When the latest sample is over 250 ms old, the default test marks that read. A new on-time read ends the episode. Feedback has its own 500 ms limit, measured from the end of the signal window.</p>
+<p><b>Repeated delays</b> · Each signal and check is scored separately. A continuous 3 s problem fails. So does more than 5% late, allowing at least two exceptions. An unresolved delay at the end needs review. Set the continuous limit to 0 for immediate failure.</p>
+<p><b>One loop</b> · An update every 50 ms asks for 20 results per second. A 70 ms result can meet a 500 ms deadline but still take more than one loop. Skipped updates count as misses.</p>
+<p><b>Retry</b> · A second recording tests receiver changes under the same limits. Lost samples, drift and alignment still have separate checks.</p>
+</details>
 <details><summary>Why does the sample count change?</summary>
 <p><b>Sender</b> · The simulator aims to send every 4 ms. That gives 2 samples at 500 Hz and 4 at 1,000 Hz. Set a fixed group size to compare rates. Live devices choose their own groups.</p>
 <p><b>Receiver</b> · One read is everything LSL returns in one call. It may split or combine sends. If 25 samples are ready and the limit is 10, the other 15 stay for later reads. A wait of 0 takes available data immediately.</p>

@@ -46,7 +46,7 @@ def evidence(cases, strict):
     rows = [s for c in cases for s in c["streams"]]
     maxima = {k: worst(cases, k + suffix) for k in ("age", "latency", "result", "timestamp")}
     # Older saved trials have only the signed p95 and peak columns.
-    for key in ("age", "result"):
+    for key in ("age", "latency", "result"):
         score = worst(cases, key + "_checked_ms")
         if score is not None:
             maxima[key] = score
@@ -65,6 +65,20 @@ def evidence(cases, strict):
                   rejected=sum(s.get("rejected") or 0 for s in rows),
                   skipped=sum(s.get("skipped") or 0 for s in rows),
                   buffer_peak=worst(cases, "buffer_peak"))
+    # Keep one real episode summary per phase. Never add late counts from
+    # different checks, since one batch can affect multiple measurements.
+    importance = ("ok", "brief", "unresolved", "frequent", "persistent", "strict")
+    alerts = [dict(event, check=k) for s in rows for k, event in s.get("timing", {}).items() if event["late"]]
+    if alerts:
+        maxima["alert"] = max(alerts, key=lambda a: (importance.index(a["state"]), a["longest_ms"]))
+    if rows and all(c["streams"] for c in cases) and all(s.get("loop_due") for s in rows):
+        maxima["loop"] = dict(
+            low=min(s["loop_ms"] for s in rows), high=max(s["loop_ms"] for s in rows),
+            coverage=min(100 * s["loop_met"] / s["loop_due"] for s in rows),
+            updates=min(s["updates"] for s in rows),
+            arrival=worst(cases, "loop_arrival_ms"), work=maxima["work"],
+            feedback=worst(cases, "result_ms"), peak=worst(cases, "result_max_ms"),
+        )
     return maxima
 
 
@@ -88,6 +102,7 @@ FINDINGS = {
     "Sync unverified": ("Timing reference missing or uncertain", "Check signal overlap and shared pulses."),
     "Source time stamps": ("Invalid sample times", "Check time stamps and the device counter. Faster reads cannot repair sample order."),
     "Clock alignment": ("Clocks disagree", "Check the reference clock and source time stamps."),
+    "Recovery unverified": ("Recording ended during a delay", "Repeat for longer to confirm a return to normal."),
     "Insufficient evidence": ("Incomplete measurement", "Check the detailed results."),
     "Untested": ("Test incomplete", "Finish the remaining runs."),
 }
@@ -131,9 +146,13 @@ def diagnose(cases, cfg):
         return "Sync unverified"
     if "Timestamp error" in issues:
         return "Stamp jitter"
+    if "Prolonged gap" in issues and p["pull_timeout_ms"] and any(
+            c.get("processing", p)["pull_timeout_ms"] for c in cases):
+        return "Blocking read"
     if "Prolonged gap" in issues:
         return "Long pause"
-    if any(s.get("skipped") or s.get("update_pending") for s in rows):
+    if any(s.get("update_pending") or (s.get("skipped") and
+           s.get("timing", {}).get("skipped", {}).get("state") != "brief") for s in rows):
         return "Missed updates"
     if any(s.get("late_at_read") for s in rows) and "Result age" in issues:
         return "Late delivery"
@@ -147,6 +166,8 @@ def diagnose(cases, cfg):
         if p["pull_timeout_ms"] and any(c.get("processing", p)["pull_timeout_ms"] for c in cases):
             return "Blocking read"
         return "Late delivery"
+    if "Recording ended before timing" in issues:
+        return "Recovery unverified"
     if all(c["status"] == "pass" for c in cases):
         return "Within limits"
     return "Insufficient evidence"

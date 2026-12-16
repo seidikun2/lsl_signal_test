@@ -1,5 +1,6 @@
 """Read a complete pair of Bench exports for a local summary, without regrading trials."""
 import csv
+import json
 import math
 
 from lslbench.reconstruction import qualify
@@ -55,8 +56,19 @@ def from_csv(directory):
                 fields = ("max_silence_ms longest_gap_ms typical_gap_ms pauses_over processing_ms count skipped missing rejected mismatches unfinished gaps buffer_peak drift_ppm read_size step_samples "
                           "peak_drift_ms queue_ms native_ms age_ms age_max_ms age_checked_ms newest_age_ms "
                           "newest_max_ms latency_ms latency_max_ms result_ms result_max_ms result_checked_ms "
-                          "timestamp_ms timestamp_max_ms").split()
+                          "timestamp_ms timestamp_max_ms updates loop_ms loop_met loop_due loop_arrival_ms").split()
                 s = {k: _number(row.get(k)) for k in fields}
+                if row.get("timing_json"):
+                    timing = json.loads(row["timing_json"])
+                    if not isinstance(timing, dict) or set(timing) - {"pause", "age", "latency", "skipped", "result"}:
+                        raise ValueError(error)
+                    for v in timing.values():
+                        if (not isinstance(v, dict) or v["state"] not in
+                                ("ok", "brief", "unresolved", "frequent", "persistent", "strict") or any(
+                                type(v[k]) not in (int, float) or not math.isfinite(v[k]) or v[k] < 0
+                                for k in ("episodes", "late", "total", "longest_ms"))):
+                            raise ValueError(error)
+                    s["timing"] = timing
                 c["streams"].append(dict(s, issues=row["issues"].split(" | "), smooth=row["smooth"] == "True",
                                          reconnect=row["reconnect"] == "True"))
         for n, specs in enumerate(jobs, 1):
