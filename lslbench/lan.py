@@ -1,10 +1,12 @@
 """Publish ordinary LSL sources for a second computer running the real receiver."""
 
 import math
+import signal as signals
 import threading
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 
 import numpy as np
 from pylsl import StreamInfo, StreamOutlet, local_clock
@@ -54,7 +56,19 @@ def broadcast(cfg, stop=None, timed=False):
         stop = threading.Event()
     identity = uuid.uuid4().hex[:12]
     outlets = []
-    with ThreadPoolExecutor(max_workers=len(specs)) as pool:
+    interrupted = False
+
+    def request_shutdown(*_):
+        # The terminal and the executable launcher can both deliver Ctrl+C.
+        # Only set a flag here. Never interrupt a lock or the thread cleanup.
+        nonlocal interrupted
+        interrupted = True
+
+    with ExitStack() as stack:
+        if threading.current_thread() is threading.main_thread():
+            previous = signals.signal(signals.SIGINT, request_shutdown)
+            stack.callback(signals.signal, signals.SIGINT, previous)
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=len(specs)))
         try:
             for number, spec in enumerate(specs, 1):
                 prefix = TIMED_PROTOCOL if timed else "bench"
@@ -73,12 +87,10 @@ def broadcast(cfg, stop=None, timed=False):
                 pool.submit(_publish, outlet, spec, start + spec["offset_s"], stop, timed)
                 for spec, outlet in zip(specs, outlets)
             ]
-            while not stop.wait(0.1):
+            while not interrupted and not stop.wait(0.1):
                 for job in futures:
                     if job.done():
                         job.result()
-        except KeyboardInterrupt:
-            pass
         finally:
             stop.set()
             outlets.clear()  # Each worker holds its own reference until it stops.

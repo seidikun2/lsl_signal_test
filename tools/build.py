@@ -55,8 +55,16 @@ def smoke_test(app, env):
     settings = app.parent / "smoke.json"
     settings.write_text(json.dumps(config), encoding="utf-8")
     out = app.parent / "results"
-    subprocess.run([app, "--run", "--config", settings, "--out", out],
-                   cwd=app.parent, check=True, timeout=120, env=env)
+    run = subprocess.run([app, "--run", "--config", settings, "--out", out],
+                         cwd=app.parent, timeout=120, env=env)
+    if run.returncode and (out / "metrics.json").is_file():
+        # Keep the evidence for failures on temporary CI machines.
+        data = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
+        for case in data["cases"] + data["retests"]:
+            print(case["phase"], case["status"], case.get("error"), case["sync"])
+            for s in case["streams"]:
+                print(s["name"], s["count"], s["issues"])
+    run.check_returncode()
     cases = json.loads((out / "metrics.json").read_text(encoding="utf-8"))["cases"]
     if len(cases) != 2 or not all((out / f).stat().st_size for f in ("report.html", "summary.html")):
         raise RuntimeError("The smoke test produced an incomplete report.")

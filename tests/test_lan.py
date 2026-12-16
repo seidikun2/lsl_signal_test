@@ -60,3 +60,23 @@ def test_timed_probe_carries_submission_clock_outside_the_signal():
             stop.set()
             producer.result(timeout=5)
     assert not any(s["name"] == token for s in discover(.55))
+
+
+def test_repeated_interrupts_stop_all_senders_and_restore_handler():
+    import signal
+
+    class InterruptOnce(threading.Event):
+        def wait(self, timeout=None):
+            if threading.current_thread() is threading.main_thread():
+                signal.raise_signal(signal.SIGINT)
+                signal.raise_signal(signal.SIGINT)
+                return False
+            return super().wait(timeout)
+
+    config = read_config()
+    config["senders"] = config["senders"][:2]
+    stop = InterruptOnce()
+    before = signal.getsignal(signal.SIGINT)
+    broadcast(config, stop, timed=True)
+    assert stop.is_set()
+    assert signal.getsignal(signal.SIGINT) == before
