@@ -132,17 +132,30 @@ def _stream(s, simulated, limits, strict_timing=False):
         issue("Source timestamps are invalid, repeated or out of order.")
     if not np.isfinite(s["values"]).all():
         issue("The signal contains invalid values.")
+    check_delays = limits.get("check_delays", True)
+    allowance = limits.get("max_gap_ms", max(250, 4000 / rate)) / 1000
+    r.update(silence_limit_ms=1000 * allowance, typical_gap_ms=None, longest_gap_ms=None, pauses_over=None)
+    pauses = {}
     if not np.isfinite(received).all() or (np.diff(received) < 0).any():
         issue("Invalid receiver timestamps.")
     else:
-        # A rare pause can be invisible in P95 even if a queue then catches up.
-        gaps = np.diff(np.r_[s["start"], received, s["start"] + s["duration"]])
+        # A group is what one nonempty pull returns. Network packet boundaries are unknown.
+        ends = np.flatnonzero(np.r_[np.diff(received) != 0, True]) if n else np.array([], dtype=int)
+        arrivals = received[ends] - s["start"]
+        if len(arrivals) >= 2:
+            intervals = np.diff(arrivals) * 1000
+            r["typical_gap_ms"] = float(np.median(intervals))
+            r["longest_gap_ms"] = float(intervals.max())
+            keep = _overview_indices(len(intervals), intervals)
+            pauses = dict(gap_time=_numbers(arrivals[1:][keep]), gap_ms=_numbers(intervals[keep]))
+        # Also catch a source that is silent during startup or stops before the end.
+        gaps = np.diff(np.r_[0, arrivals, s["duration"]])
         r["max_silence_ms"] = float(gaps.max() * 1000)
-        allowance = max(.25, 4 / rate)
         prolonged = gaps > allowance + resolution
+        r["pauses_over"] = int(prolonged.sum())
         if n and prolonged.any():
             after = int(prolonged.argmax())
-            when = received[after - 1] - s["start"] if after else 0
+            when = arrivals[after - 1] if after else 0
             issue("Prolonged gap between deliveries.", when + allowance)
     if not simulated:
         if not np.isfinite(s["correction"]).all():
@@ -225,6 +238,8 @@ def _stream(s, simulated, limits, strict_timing=False):
             title = "Sample age at the end of a read"
         peak = strict_timing or fresh
         score = float(np.nanmax(checked)) if peak else r[key + "_ms"]
+        if key in ("age", "latency", "result") and not check_delays:
+            return
         r[key + "_checked_ms"] = score
         limit = limits.get(key + "_ms", 25) + resolution * 1000
         over = checked > limit
@@ -255,9 +270,7 @@ def _stream(s, simulated, limits, strict_timing=False):
              newest_max_ms=None, read_size=None, window_samples=s.get("window_samples", 0),
              step_samples=s.get("step_samples"), updates=None, update_period_ms=None, skipped=None, update_pending=None)
     age = latency = waiting = result_age = service = None
-    if n and np.isfinite(received).all():
-        # A read stamps every returned row with the same application clock.
-        ends = np.flatnonzero(np.r_[np.diff(received) != 0, True])
+    if n and r["pauses_over"] is not None:
         r.update(read_count=len(ends), read_size=float(np.median(np.diff(np.r_[-1, ends]))))
         if np.isfinite(local).all():
             age = (received - local) * 1000
@@ -323,12 +336,29 @@ def _stream(s, simulated, limits, strict_timing=False):
             r["read_to_result_ms"] = float(np.percentile((finished[done] - received[done]) * 1000, 95))
             if age is not None:
                 deadline_ms = limits.get("result_ms", 25) + resolution * 1000
-                r["late_at_read"] = int((age[done] > deadline_ms).sum())
+                if check_delays:
+                    r["late_at_read"] = int((age[done] > deadline_ms).sum())
                 result_age = np.where(done, (finished - local) * 1000, np.nan)
                 grade_delay(result_age, "result", "Result age")
 
+    # All parts refer to the same observation. Separate percentiles cannot be added.
+    if waiting is not None and np.isfinite(waiting + service).any():
+        reliable = (result_age is not None and ordered and np.all(np.diff(local) > 0)
+                    and np.all(age >= 0))
+        i = int(np.nanargmax(result_age if reliable else waiting + service))
+        parts = {}
+        if reliable:
+            if latency is not None and 0 <= latency[i] <= age[i]:
+                parts.update(before_send=float(age[i] - latency[i]), delivery=float(latency[i]))
+            else:
+                parts["to_app"] = float(age[i])
+        parts.update(queue=float(waiting[i]), work=float(service[i]))
+        if all(math.isfinite(v) and v >= 0 for v in parts.values()):
+            r["slowest"] = parts
+
     view = t if ordered else np.arange(n) / rate
     series = _signal_window(s, view, indices, r["first_violation_s"] or 0)
+    series.update(pauses)
     traces = dict(age=age, latency=latency, drift=drift)
     if timestamp_error is not None:
         traces["timestamp_error"] = timestamp_error

@@ -244,9 +244,9 @@ def test_live_retry_preserves_thresholds_and_prints_paired_differences(tmp_path,
     assert point["before"]["age"] == 40 and point["after"]["result"] == 55
     assert point["level"] == "fail"
     page = (tmp_path/"summary.html").read_text(encoding="utf-8")
-    assert "Send to read unavailable" in page and "Invalid sample times" in page
+    assert "Send to app unavailable" in page and "Invalid sample times" in page
     assert "40 → 44" in page and "+4" in page and "60 → 55" in page and "−5" in page
-    assert "≤ 500 ms" in page and "≤ 250 ms" in page and "Newest → read" in page
+    assert "≤ 500 ms" in page and "≤ 250 ms" in page and "Last sample → app" in page
     with (tmp_path/"metrics.csv").open(encoding="utf-8-sig") as file:
         first, retry = csv.DictReader(file)
     assert not first["delta_age_ms"] and not retry["delta_latency_ms"]

@@ -76,6 +76,12 @@ def validate(config):
     if type(limits.get("freshness", False)) is not bool:
         raise ValueError("Choose how to check read and result times.")
     cfg["limits"]["freshness"] = limits.get("freshness", False)
+    # Older profiles used the 250 ms / four-sample continuity guard and separate deadlines.
+    if "max_gap_ms" in limits:
+        cfg["limits"]["max_gap_ms"] = number(limits["max_gap_ms"], "Maximum wait for data (ms)", .01, 3600000)
+    if type(limits.get("check_delays", True)) is not bool:
+        raise ValueError("Choose whether to enforce extra delay limits.")
+    cfg["limits"]["check_delays"] = limits.get("check_delays", True)
     processing = config.get("processing", {})
     if not isinstance(processing, dict) or type(config.get("strict_timing", False)) is not bool:
         raise ValueError("Check processing and peak timing settings.")

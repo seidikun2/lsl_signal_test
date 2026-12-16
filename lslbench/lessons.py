@@ -32,6 +32,9 @@ def lesson(key):
                senders=[dict(name="EEG", kind="EEG", channels=64, rate=500)],
                sweep=dict(channels=[64], rates=[500]), simulation={}, processing={},
                recovery=dict(enabled=True), push_samples=0, strict_timing=False)
+    # These demonstrations intentionally grade delay separately from interruptions.
+    cfg["limits"].pop("max_gap_ms", None)
+    cfg["limits"]["check_delays"] = True
     if key == "window":
         cfg.update(processing=dict(delay_ms=10, window_ms=1000, step_ms=50))
     elif key == "capacity":

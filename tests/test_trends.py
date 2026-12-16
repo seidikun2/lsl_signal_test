@@ -75,7 +75,7 @@ def test_retry_keeps_cost_fixed_and_preserves_every_point(tmp_path, monkeypatch)
     assert html.count('class="matrix"') == 3
     assert "First failure at 5 ms" in html and "First failure at 15 ms" in html
     assert "What this can affect" not in html and "Outside" not in html
-    assert "Time to result" in html and "pull_chunk(timeout=0" in html
+    assert "Recording to feedback" in html and "pull_chunk(timeout=0" in html
     assert "checked for data more often" in html
 
 

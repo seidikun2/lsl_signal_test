@@ -136,3 +136,14 @@ def test_example_in_quick_start_covers_the_reported_settings():
     assert [s["work_ms"] for s, in runs] == [
         t for t in (1, 10, 20, 21, 22, 23, 24, 25, 30, 80) for _ in range(2)]
     assert cfg["limits"]["result_ms"] == 25 and cfg["recovery"]["enabled"]
+
+
+def test_default_wait_and_backward_compatible_profiles():
+    limits = read_config()["limits"]
+    assert limits["max_gap_ms"] == 50 and limits["check_delays"] is False
+    old = {key: value for key, value in limits.items() if key not in ("max_gap_ms", "check_delays")}
+    legacy = validate(dict(read_config(), limits=old))
+    assert legacy["limits"]["check_delays"] and "max_gap_ms" not in legacy["limits"]
+    for change in ({"max_gap_ms": 0}, {"max_gap_ms": -50}, {"check_delays": "no"}):
+        with pytest.raises(ValueError):
+            validate(dict(read_config(), limits={**limits, **change}))

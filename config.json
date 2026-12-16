@@ -6,7 +6,7 @@
   "sweep": {"channels": [8, 16, 32, 64], "rates": [250, 500, 1000, 2000]},
   "processing": {"window_ms": 1000, "step_ms": 50, "delay_ms": 1},
   "recovery": {"enabled": true},
-  "limits": {"drift_ppm": 100, "drift_ms": 2, "latency_ms": 5, "age_ms": 15, "result_ms": 25, "sync_ms": 5, "timestamp_ms": 0.2},
+  "limits": {"max_gap_ms": 50, "check_delays": false, "drift_ppm": 100, "drift_ms": 2, "latency_ms": 5, "age_ms": 15, "result_ms": 25, "sync_ms": 5, "timestamp_ms": 0.2},
   "senders": [
     {"name": "EEG", "kind": "EEG", "channels": 32, "rate": 1000, "offset_s": 0},
     {"name": "IMU", "kind": "IMU", "channels": 6, "rate": 128, "offset_s": 0.2},

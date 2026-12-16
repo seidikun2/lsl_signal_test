@@ -356,3 +356,55 @@ def test_source_order_failure_is_distinct_from_clock_correction_and_silence():
     row, = trial(s, simulated=False, freshness=True, age_ms=1000)["streams"]
     assert row["age_over"] == 0 and row["status"] == "fail"
     assert "Prolonged gap between deliveries." in row["issues"]
+
+
+def test_delay_and_pause_are_independent_and_group_boundaries_are_counted_once():
+    s = capture(rate=500, duration=1)
+    # Twenty groups a second, 25 samples in each. Constant 10 ms after the final sample.
+    s["received"] = np.repeat(s["timestamps"][24::25] + .010, 25)
+    row, = trial(s, simulated=False, max_gap_ms=60, check_delays=False)["streams"]
+    assert row["status"] == "pass" and row["age_ms"] > 50
+    assert row["typical_gap_ms"] == pytest.approx(50)
+    assert row["longest_gap_ms"] == pytest.approx(50)
+    assert row["max_silence_ms"] == pytest.approx(58)  # includes the initial wait
+    assert len(row["series"]["gap_ms"]) == 19
+    assert row["pauses_over"] == 0
+    strict, = trial(s, simulated=False, max_gap_ms=50, check_delays=False)["streams"]
+    assert strict["pauses_over"] == 1 and strict["status"] == "fail"
+    assert strict["first_violation_s"] == pytest.approx(.050)
+    assert trial(s, simulated=False, max_gap_ms=60, check_delays=True)["status"] == "fail"
+
+
+def test_one_group_does_not_invent_an_interval_or_hide_a_stopped_source():
+    s = capture(rate=500, duration=.1)
+    s["received"][:] = s["start"] + .025
+    row, = trial(s, simulated=False, max_gap_ms=50, check_delays=False)["streams"]
+    assert row["status"] == "fail" and row["pauses_over"] == 1
+    assert row["max_silence_ms"] == pytest.approx(75)
+    assert row["longest_gap_ms"] is None and row["typical_gap_ms"] is None
+
+
+def test_a_long_gap_can_fail_even_if_delay_limits_are_off():
+    s = capture(rate=500, duration=2)
+    s["received"][400:450] = s["received"][450]
+    row, = trial(s, max_gap_ms=50, check_delays=False)["streams"]
+    assert row["status"] == "fail"
+    assert row["longest_gap_ms"] == pytest.approx(102)
+    assert row["pauses_over"] == 1
+    assert trial(s, max_gap_ms=200, check_delays=False)["status"] == "pass"
+
+
+def test_delay_breakdown_uses_one_observation_and_marks_unreliable_device_time():
+    s = capture()
+    s["processing_start"] = s["received"] + .002
+    s["processing_start"][10] += .005
+    s["processing_end"] = s["processing_start"] + .003
+    s["processing_end"][20] += .004
+    row, = trial(s)["streams"]
+    assert row["slowest"] == pytest.approx(dict(before_send=4, delivery=2, queue=7, work=3))
+    assert sum(row["slowest"].values()) == pytest.approx(row["result_max_ms"])
+    live, = trial(s, simulated=False)["streams"]
+    assert live["slowest"] == pytest.approx(dict(to_app=6, queue=7, work=3))
+    s["timestamps"][1] = s["timestamps"][0]
+    invalid, = trial(s, simulated=False)["streams"]
+    assert invalid["slowest"] == pytest.approx(dict(queue=7, work=3))

@@ -52,7 +52,7 @@ def from_csv(directory):
                 if (int(row["channels"]) != spec["channels"] or float(row["rate"]) != spec["rate"]
                         or row["name"] not in (spec["name"], "'" + spec["name"]) or status != c["status"]):
                     raise ValueError(error)
-                fields = ("count skipped missing rejected mismatches unfinished gaps buffer_peak drift_ppm read_size step_samples "
+                fields = ("max_silence_ms longest_gap_ms typical_gap_ms pauses_over processing_ms count skipped missing rejected mismatches unfinished gaps buffer_peak drift_ppm read_size step_samples "
                           "peak_drift_ms queue_ms native_ms age_ms age_max_ms age_checked_ms newest_age_ms "
                           "newest_max_ms latency_ms latency_max_ms result_ms result_max_ms result_checked_ms "
                           "timestamp_ms timestamp_max_ms").split()

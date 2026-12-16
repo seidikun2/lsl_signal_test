@@ -17,16 +17,14 @@ The browser opens locally. For a first test, keep **Synchronization** and press 
 | Stress test | Try combinations of channels (values per sample) and rates (samples per second, Hz). |
 | Live LSL | Start your devices, then **Scan network**. For alignment, record the same pulse on each device. |
 
-## Processing
+## Timing
 
-| Setting | Default | Meaning |
+| Setting | Default | What changes |
 |---|---|---|
-| Window | 1 s | How much recent data each calculation uses |
-| Update every | 50 ms | How often to request a result |
-| Work per update | 1 ms | Simulated processing time per signal |
-| Seconds per run / Repeats | 10 / 1 | Recording time and runs per setting |
+| Processing time | 1 ms | Simulated work per signal per update. Enter `1 5 10` to test three loads. |
+| Max wait for data | 50 ms | Flag a longer pause on any signal. Raising the limit leaves delivery unchanged. |
 
-Enter `1 5 10` to try three work times. Use **Pass limits** to set deadlines.
+The default uses the last second of data every 50 ms. At 500 Hz, sending 25 samples together adds up to 48 ms before delivery. The diagram updates as you edit the settings.
 
 ## Results
 

@@ -39,7 +39,7 @@ def export(directory, data):
 
 def write_csv(directory, data):
     compared = ("latency_ms", "age_ms", "newest_age_ms", "result_ms", "read_to_result_ms",
-                "latency_checked_ms", "age_checked_ms", "result_checked_ms", "skipped")
+                "latency_checked_ms", "age_checked_ms", "result_checked_ms", "skipped", "max_silence_ms", "longest_gap_ms", "processing_ms")
     original = {(c["number"], s["name"]): s for c in data["cases"] for s in c["streams"]}
     columns = ["number", "status", "name", "channels", "rate", "rate_hz", "count", "sent",
                "missing", "drift_ppm", "drift_ms", "peak_drift_ms", "latency_ms", "age_ms",
@@ -54,7 +54,8 @@ def write_csv(directory, data):
                "cpu_over", "drain_ms", "buffer_peak", "injected_loss", "native_ms", "link_ms", "skew_ms", "timestamp_ms",
                "timestamp_max_ms", "timestamp_over", "smooth", "reconnect", "pull_timeout_ms", "block_samples", "work_ms",
                "latency_checked_ms", "age_checked_ms", "result_checked_ms", "read_to_result_ms", "late_at_read",
-               "gaps", "repeats", "regressions", "steps_in_same_read", "cleanup"]
+               "gaps", "repeats", "regressions", "steps_in_same_read", "cleanup",
+               "silence_limit_ms", "typical_gap_ms", "longest_gap_ms", "pauses_over"]
     columns.extend("delta_" + key for key in compared)
     with (directory / "metrics.csv").open("w", newline="", encoding="utf-8-sig") as file:
         csvout = csv.writer(file)

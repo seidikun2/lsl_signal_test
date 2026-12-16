@@ -60,32 +60,43 @@
         </section>
         <section class="card" id="senders"></section>
         <section class="card" id="processing">
-          <div class="cardhead">
-            <h2>Processing</h2>
-            <select id="workMode" aria-label="Processing method">
-              <option value="window">Latest window</option><option value="chunk">Every chunk</option>
-              <option value="read">Receive only</option>
-            </select>
-          </div>
+          <div class="cardhead"><h2>Timing</h2><button class="compact" id="how">How to choose</button></div>
           <div class="fields">
-            <div class="pair" id="workFields">
-              <label id="historyField"><span id="workSize">Window (s)</span><input id="windowSize" type="number" min="0.001" step="any"></label>
-              <label><span id="workStep">Update every (ms)</span><input id="block" type="number" step="any"></label>
-              <label><span id="costName">Work per update (ms)</span><input id="delay" placeholder="1 5 10"></label>
+            <div class="pair">
+              <label id="workFields"><span id="costName">Processing time (ms)</span><input id="delay" placeholder="1 5 10">
+                <small>Per signal. Try 1 5 10 for three tests.</small>
+              </label>
+              <label>Max wait for data (ms)<input id="pause" type="number" step="any" min="0.01" max="3600000" required>
+                <small>Alert limit only. It never speeds up delivery.</small>
+              </label>
             </div>
-            <p id="loadHint"></p>
+            <div id="budget" aria-live="polite">
+              <div class="inline"><strong id="budgetLabel">Minimum delay per group</strong><select id="exampleSignal" aria-label="Estimate for signal or rate"></select></div>
+              <div id="steps"></div><p id="floor"></p>
+              <p id="cadence"></p>
+            </div>
           </div>
         </section>
         <section class="card extras">
           <details id="advanced">
-            <summary>Data transfer and processing</summary>
+            <summary>Window, updates and data transfer</summary>
             <div class="fields">
+              <label>How to process the signal
+                <select id="workMode">
+                  <option value="window">Sliding window</option><option value="chunk">Every group in order</option>
+                  <option value="read">Receive only</option>
+                </select>
+              </label>
+              <div class="pair" id="windowFields">
+                <label id="historyField"><span id="workSize">Window (seconds)</span><input id="windowSize" type="number" min="0.001" step="any"><small>How much signal each calculation uses.</small></label>
+                <label><span id="workStep">Update every (ms)</span><input id="block" type="number" step="any"><small id="stepHint"></small></label>
+              </div>
               <div class="pair">
-                <label id="pushField">Samples per send<input id="push" type="number" min="0"></label>
+                <label id="pushField"><span id="pushLabel">Samples per send</span><input id="push" type="number" min="0"><small id="pushHelp"></small></label>
                 <label>Max samples per read<input id="pullSize" type="number" min="0"></label>
                 <label>Max read wait (ms)<input id="timeout" type="number" min="0" step="any"></label>
               </div>
-              <p>Group sizes control how much data moves at once. Zero selects them automatically. The read wait sets how long to hold data for more samples. Zero reads immediately.</p>
+              <p>Smaller sends reduce waiting. More sends cost more CPU. A zero read wait takes available data immediately.</p>
               <div class="pair">
                 <label id="batchField">Samples per chunk on retry<input id="batch" type="number" min="0"><small>0 keeps the original size.</small></label>
                 <label>CPU limit (% of one core)<input id="cpu" type="number" min="0" step="any"><small>0 disables the processor limit.</small></label>
@@ -118,17 +129,21 @@
           </div>
           <label class="check"><input id="retry" type="checkbox">Retry failed settings with fixes</label>
           <details id="criteria">
-            <summary>Pass limits <small id="targets"></small></summary>
+            <summary>Other checks <small id="targets"></small></summary>
             <div class="objectives">
-              <p>Both times start at recording. Result time includes delivery and processing.</p>
-              <div class="pair"><button id="benchPreset">15 / 25 ms</button><button id="freshPreset">250 / 500 ms</button></div>
-              <label>Read and result checks
-                <select id="timingRule"><option value="all">Read all samples</option><option value="fresh">Newest in each read</option></select>
-              </label>
-              <p id="ruleHint"></p>
+              <p>These checks catch drift, missing samples, missed updates and signals that do not line up.</p>
+              <label class="check"><input type="checkbox" id="extraLimits">Also enforce delay limits</label>
+              <div id="deadlines" class="fields">
+                <p>A steady stream can still arrive late. Use these limits if your application has a feedback deadline.</p>
+                <div class="pair"><button id="benchPreset">15 / 25 ms</button><button id="freshPreset">250 / 500 ms</button></div>
+                <label>Which samples count?
+                  <select id="timingRule"><option value="all">All samples</option><option value="fresh">Last sample in each group</option></select>
+                </label>
+                <p id="ruleHint"></p>
+              </div>
               <div id="limits"></div>
               <label class="check"><input type="checkbox" id="strict"><span id="strictText"></span></label>
-              <p>Missing samples and skipped updates always fail.</p>
+              <p id="deadlineHelp">The recording clock starts when the sensor takes the sample. Feedback includes waiting and calculation.</p>
             </div>
           </details>
           <label class="optional">Test name <span>(optional)</span><input id="label" maxlength="48" placeholder="e.g. Lab Wi-Fi"></label>

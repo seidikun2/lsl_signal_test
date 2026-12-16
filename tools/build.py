@@ -49,7 +49,7 @@ def smoke_test(app, env):
         dict(name="B", rate=50, channels=1, offset_s=0.1),
     ])
     config["processing"] = dict(window_ms=250, step_ms=50, delay_ms=1)
-    config["limits"]["result_ms"] = 1000
+    config["limits"].update(check_delays=True, max_gap_ms=250, result_ms=1000)
     # Verify the package without benchmarking the CI runner.
     config["limits"].update(age_ms=1000, latency_ms=1000)
     settings = app.parent / "smoke.json"

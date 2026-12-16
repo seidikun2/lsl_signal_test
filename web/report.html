@@ -11,7 +11,7 @@
 <!--SHEET-->
 <main>
 <section id="inspection">
-  <h2>Signal and timing</h2>
+  <h2>Signal and data gaps</h2>
   <div class="row"><label>Run<select id="round"></select></label><label>Signal<select id="stream"></select></label></div>
   <div id="signal" hidden>
     <div class="row">
@@ -22,7 +22,8 @@
         <button id="reset">Reset</button>
       </div>
     </div>
-    <p id="detail"></p><div id="plots"></div>
+    <p id="detail"></p><div id="breakdown"></div><div id="plots"></div>
+    <details><summary>Delivery, processing and drift</summary><div id="otherPlots"></div></details>
   </div>
   <details id="technical"><summary>What we tested and how we tried to fix it</summary>
     <div id="setup"></div><div id="comparison"></div><div id="measurements"></div>

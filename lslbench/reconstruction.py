@@ -52,7 +52,8 @@ def evidence(cases, strict):
             maxima[key] = score
     for k in ("cpu_percent", "drain_ms"):
         maxima[k] = max((c[k] for c in cases if c.get(k) is not None), default=None)
-    maxima.update(drift=worst(cases, "peak_drift_ms"),
+    maxima.update(max_gap=worst(cases, "max_silence_ms"), work=worst(cases, "processing_ms"),
+                  drift=worst(cases, "peak_drift_ms"),
                   ppm=max((abs(s["drift_ppm"]) for s in rows if s.get("drift_ppm") is not None), default=None),
                   sync=max((c["sync"]["max_ms"] for c in cases if c["sync"].get("max_ms") is not None), default=None),
                   native=worst(cases, "native_ms"), queue=worst(cases, "queue_ms"),
@@ -71,6 +72,7 @@ def evidence(cases, strict):
 FINDINGS = {
     "Within limits": ("All checks passed", "Keep these settings."),
     "Consumer delay": ("Result arrived late", "Reduce work per update or process fewer channels."),
+    "Long pause": ("No new data for too long", "Try smaller groups at the sender. Check for pauses in the receiver."),
     "Missed updates": ("Updates were skipped", "Try smaller sends or allow more time between updates."),
     "Source drift": ("Sampling clock drifted", "Check the device clock. Resample a copy if necessary."),
     "Stream skew": ("Signals did not line up", "Record a shared trigger on both devices."),
@@ -129,6 +131,8 @@ def diagnose(cases, cfg):
         return "Sync unverified"
     if "Timestamp error" in issues:
         return "Stamp jitter"
+    if "Prolonged gap" in issues:
+        return "Long pause"
     if any(s.get("skipped") or s.get("update_pending") for s in rows):
         return "Missed updates"
     if any(s.get("late_at_read") for s in rows) and "Result age" in issues:
@@ -137,7 +141,7 @@ def diagnose(cases, cfg):
         return "Consumer delay"
     if any(c.get("cpu_over") for c in cases):
         return "CPU budget"
-    if "Transport latency" in issues or "Sample age" in issues or "Prolonged gap" in issues:
+    if "Transport latency" in issues or "Sample age" in issues:
         if cfg["mode"] == "simulated" and cfg["simulation"]["link_ms"]:
             return "Link delay"
         if p["pull_timeout_ms"] and any(c.get("processing", p)["pull_timeout_ms"] for c in cases):

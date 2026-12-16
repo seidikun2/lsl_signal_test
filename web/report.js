@@ -73,11 +73,32 @@ function showRun(){
       const v=trials[round].streams[streamIndex];
       $('#detail').textContent=v.name+' · Channel 1 · '+fmt(v.count)+' samples received'+
         (sim?` · ${fmt(v.sent)} sent · ${v.reconstructed?'Exact match':'Signal differs'}`:'');
-      plots();
+      breakdown(v);plots();
     };
     if(available.length)$('#phase').onchange();
   };
   $('#stream').onchange();
+}
+function breakdown(v){
+  const el=$('#breakdown');
+  el.replaceChildren();
+  if(!v.slowest)return;
+  const labels={before_send:'Before sending',delivery:'Delivery to app',to_app:'Recording to app',queue:'Waiting to start',work:'Processing'};
+  const values=Object.entries(v.slowest);
+  const total=values.reduce((sum,[,n])=>sum+n,0);
+  const sample=v.window_samples?'Last sample in window':'Per sample';
+  const scope=values.length===2?'App only · check device times':sample;
+  el.append(text('h3',`Slowest feedback · ${ms(total)} · ${scope}`));
+  const bar=text('div',''), legend=text('div','');
+  bar.className='parts';legend.className='partlabels';
+  values.forEach(([k,n],i)=>{
+    const part=text('span',''), label=text('span',labels[k]+' '+ms(n));
+    const color=['#5940d9','#2c80c7','#c57f10','#0b947e'][i];
+    part.style.background=color;part.style.flexGrow=n;
+    label.style.borderLeftColor=color;
+    bar.append(part);legend.append(label);
+  });
+  el.append(bar,legend);
 }
 function showMeasures(s,r,c,retry){
   const q=D.strict_timing?'_max_ms':'_ms';
@@ -98,24 +119,29 @@ function showMeasures(s,r,c,retry){
     lines.push(tr);
   }
   const count=v=>fmt(v),max=v=>'≤ '+ms(v);
-  for(const [key,name] of [['latency','Send to read'],['age','Record to read'],['result','Record to result'],['timestamp','Time stamp error']]){
+  const limit=s?.silence_limit_ms??r?.silence_limit_ms??L.max_gap_ms;
+  row('Typical gap between groups','Median',s?.typical_gap_ms,r?.typical_gap_ms);
+  row('Longest gap between groups','For reference',s?.longest_gap_ms,r?.longest_gap_ms);
+  row('Longest wait including start and end',limit?max(limit):'For reference',s?.max_silence_ms,r?.max_silence_ms,ms,limit);
+  row('Pauses over the limit','0',s?.pauses_over,r?.pauses_over,count,0);
+  for(const [key,name] of [['latency','Send to app'],['age','Recording to app'],['result','Recording to feedback'],['timestamp','Time stamp error']]){
     const fresh=L.freshness&&(key==='age'||key==='result');
     const score=v=>v?.[key+'_checked_ms']??v?.[key+q];
-    const label=fresh&&key==='age'?'Newest sample to read':name;
+    const label=fresh&&key==='age'?'Last sample to app':name;
     const rule=fresh?'absolute peak':D.strict_timing?'peak':'p95';
-    row(label+' · '+rule,max(L[key+'_ms']),score(s),score(r),ms,L[key+'_ms']);
+    const enforce=key==='timestamp'||L.check_delays!==false;
+    row(label+' · '+rule,enforce?max(L[key+'_ms']):'For reference',score(s),score(r),ms,enforce?L[key+'_ms']:null);
     if(fresh||D.strict_timing)
       row(name+' · p95','For reference',s?.[key+'_ms'],r?.[key+'_ms']);
     if(!D.strict_timing&&!fresh)
       row(name+' · peak','For reference',s?.[key+'_max_ms'],r?.[key+'_max_ms']);
     if(key==='age'){
-      row('Newest sample to read · p95','For reference',s?.newest_age_ms,r?.newest_age_ms);
-      if(!fresh)row('Newest sample to read · peak','For reference',s?.newest_max_ms,r?.newest_max_ms);
+      row('Last sample to app · p95','For reference',s?.newest_age_ms,r?.newest_age_ms);
+      if(!fresh)row('Last sample to app · peak','For reference',s?.newest_max_ms,r?.newest_max_ms);
     }
   }
-  row('Read to result · p95','For reference',s?.read_to_result_ms,r?.read_to_result_ms);
+  row('App to feedback · p95','For reference',s?.read_to_result_ms,r?.read_to_result_ms);
   row('Already late at read','Completed results',s?.late_at_read,r?.late_at_read,count);
-  row('Longest silence','For reference',s?.max_silence_ms,r?.max_silence_ms);
   row('Samples per read (median)','For reference',s?.read_size,r?.read_size,count);
   row('Samples per update step','Plan',s?.step_samples,r?.step_samples,count);
   row('Extra update steps in one read','For reference',s?.steps_in_same_read,r?.steps_in_same_read,count);
@@ -133,11 +159,11 @@ function showMeasures(s,r,c,retry){
   const box=$('#measurements');
   box.innerHTML='<div class="scroll"><table><thead><tr><th>Measurement</th><th>Target</th><th>Baseline</th><th>Retry</th><th>Change</th></tr></thead><tbody></tbody></table></div>';
   box.querySelector('tbody').append(...lines);
-  if(!sim&&(s&&!s.timed||r&&!r.timed))box.prepend(text('p','Send to read is unavailable without a send time stamp. Record to read includes device buffering. Network time alone is unknown.'));
+  if(!sim&&(s&&!s.timed||r&&!r.timed))box.prepend(text('p','Send to app is unavailable without a send time stamp. Recording to app includes device buffering. Network time alone is unknown.'));
   if(retry)box.append(text('p','Change = retry minus first run. A negative time means a shorter delay. Each run captured new data.'));
   if(s?.skipped||r?.skipped)box.append(text('p','A single read can cross two update steps. The latest-window worker uses only the newest window. Skipping a calculation does not prove that samples were lost.'));
-  if(L.freshness)box.append(text('p','Both early and late times count. Read checks use the final sample of each group. All completed results are checked separately.'));
-  box.append(text('p','The p95 is the 95th percentile. Peak is the largest observation. Read to result measures waiting and work on the receiver clock, even when device time stamps are unreliable.'));
+  if(L.check_delays!==false&&L.freshness)box.append(text('p','Both early and late times count. Read checks use the final sample of each group. All completed results are checked separately.'));
+  box.append(text('p','The p95 is the 95th percentile. Peak is the largest observation. App to feedback measures waiting and work on the receiver clock, even when device time stamps are unreliable.'));
   const notes=$('#notes');
   notes.replaceChildren(text('p',`First run used a maximum read wait of ${ms(c.processing.pull_timeout_ms)} and ${c.processing.pull_max_samples||'an automatic limit on'} samples per read. ${sim?'Sender grouped '+(s?.push_samples||'an automatic number of')+' samples per push.':'Device settings are controlled by the external sender.'}`));
   if(retry)notes.append(text('p','Retry methods · '+retry.methods.join(' · ')));
@@ -148,7 +174,7 @@ function showMeasures(s,r,c,retry){
     if(!v)continue;
     notes.append(text('p',title+' · '+[
       ['Time to fill and send',ms(v.sender_wait_ms)],['Local delivery before added delay',ms(v.native_ms)],
-      ['Newest sample to read',ms(v.newest_age_ms)],['Longest silence',ms(v.max_silence_ms)],
+      ['Last sample to app',ms(v.newest_age_ms)],['Longest silence',ms(v.max_silence_ms)],
       ['First threshold crossing',v.first_violation_s!=null?fmt(v.first_violation_s)+' s':'—'],
       ['Jitter',ms(v.jitter_ms)],['Slowest calculation result',ms(v.result_max_ms)],
       ['Queue drain after recording',ms(k.drain_ms)],['Largest sampled LSL queue',v.buffer_peak!=null?v.buffer_peak+' samples':'—'],
@@ -165,7 +191,7 @@ $('#plus').onclick=()=>{zoom*=2;plots()};
 $('#minus').onclick=()=>{zoom/=2;plots()};
 $('#reset').onclick=()=>{zoom=1;pan=0;plots()};
 $('#pan').oninput=e=>{pan=e.target.value/100;plots()};
-function chart(label,x,curves){
+function chart(label,x,curves,limit=null){
   const n=x.length;
   if(!n)return '';
   const count=Math.min(n,Math.max(4,Math.ceil(n/zoom)));
@@ -179,6 +205,7 @@ function chart(label,x,curves){
   const width=Math.max(216,parseFloat(column)||216),height=144;
   const left=54,right=width-32,bottom=height-23;
   let lo=Math.min(...values),hi=Math.max(...values);
+  if(limit!=null){lo=Math.min(0,lo);hi=Math.max(hi,limit*1.1)}
   if(lo===hi){lo-=.1;hi+=.1}
   const X=t=>left+(right-left)*(t-a)/(b-a||1);
   const Y=v=>bottom-(bottom-10)*(v-lo)/(hi-lo);
@@ -192,6 +219,7 @@ function chart(label,x,curves){
     const t=a+(b-a)*j/(ticks||1),px=X(t);
     marks.push(`<path d="M${px} 10V${bottom}" stroke="#edf0f7"/><text x="${px}" y="${height-4}" text-anchor="middle">${fmt(t,b-a<.01?6:b-a<1?4:2)} s</text>`);
   }
+  if(limit!=null)marks.push(`<path d="M${left} ${Y(limit)}H${right}" stroke="#c23856" stroke-width="1.5" stroke-dasharray="5 3"/>`);
   const lines=curves.map(c=>{
     let d='',prior=false;
     for(let i=begin;i<end;i++){
@@ -200,27 +228,33 @@ function chart(label,x,curves){
       d+=(prior?'L':'M')+X(x[i]).toFixed(2)+' '+Y(v).toFixed(2);
       prior=true;
     }
+    if(n===1)return `<circle cx="${X(a)}" cy="${Y(c.values[0])}" r="3" fill="${c.color}"/>`;
     return `<path stroke="${c.color}" stroke-width="${c.dash?1.9:1.55}" fill="none" stroke-linejoin="round" stroke-dasharray="${c.dash?'5 4':'none'}" d="${d}"/>`;
   }).join('');
   return `<div class="plot"><div class="row"><h3>${label}</h3><div class="key">${curves.map(c=>`<span><i style="background:${c.color}"></i>${c.name}</span>`).join('')}</div></div>
   <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${label}" font-size="11" fill="#657087">${marks.join('')}${lines}</svg></div>`;
 }
 function plots(){
-  if(!trials.length||$('#signal').hidden)return;
+  if(!trials.length||!$('#signal')||$('#signal').hidden)return;
   const s=trials[round].streams[streamIndex],g=s.series;
   $('#minus').disabled=zoom===1;
   $('#plus').disabled=zoom>=128||Math.max(g.t.length,g.time.length)/zoom<=8;
   $('#pan').disabled=zoom===1;$('#pan').value=pan*100;
   const curves=[{name:'Received',values:g.rx,color:'#6846eb',dash:sim}];
   if(sim)curves.unshift({name:'Sent reference',values:g.tx,color:'#0bb99f'});
-  const timing=[{name:'Record to read',values:g.age,color:'#cd681d'}];
-  if(sim||s.timed)timing.push({name:'Send to read',values:g.latency,color:'#346dda'});
+  const timing=[{name:'Recording to app',values:g.age,color:'#cd681d'}];
+  if(sim||s.timed)timing.push({name:'Send to app',values:g.latency,color:'#346dda'});
   if(g.native)timing.push({name:'Native LSL',values:g.native,color:'#078877'});
-  $('#plots').innerHTML=chart('Signal · channel 1',g.t,curves)+
-    chart('Time to read · ms',g.time,timing)+
+  const limit=s.silence_limit_ms;
+  const gaps=g.gap_time?.length?chart('Gaps between groups · ms',g.gap_time,[
+    {name:'Wait',values:g.gap_ms,color:'#493bca'}],limit):'';
+  const delivery=chart('Delivery delay · ms',g.time,timing);
+  $('#plots').innerHTML=chart('Signal · channel 1',g.t,curves)+(gaps||delivery)+
+    (gaps?`<p class="fine">Typical gap <b>${ms(s.typical_gap_ms)}</b> · Longest gap <b>${ms(s.longest_gap_ms)}</b> · Dashed limit <b>${ms(limit)}</b>. The check also covers the start and end of recording.</p>`:'');
+  $('#otherPlots').innerHTML=(gaps?delivery:'')+
     (g.timestamp_error?chart('Timestamp error · ms',g.time,[{name:'LSL timestamp − true schedule',values:g.timestamp_error,color:'#be4c76'}]):'')+
-    (g.result_age?chart('Time to result · ms',g.work_time||g.time,[
-      {name:'Record to result',values:g.result_age,color:'#c23856'},
+    (g.result_age?chart('Feedback delay · ms',g.work_time||g.time,[
+      {name:'Recording to feedback',values:g.result_age,color:'#c23856'},
       {name:'Waiting',values:g.queue,color:'#e69729'},
       {name:'Work',values:g.service,color:'#178578'}]):'')+
     chart('Accumulated drift · ms',g.time,[{name:'Nominal elapsed − observed elapsed',values:g.drift,color:'#704de6'}])+

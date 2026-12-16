@@ -73,6 +73,18 @@ details[open]>summary:after {content:'−'}
 details+details {border-top:1px solid var(--line)}
 aside .fields {gap:18px}
 aside .pair {gap:10px}
+#deadlines {padding:0;gap:10px}
+#budget {border-top:1px solid var(--line);padding-top:10px;font-size:13px}
+#budget .inline {justify-content:space-between}
+#exampleSignal {max-width:65%;min-height:28px;padding:3px 6px;font-size:12px}
+#steps {display:flex;align-items:center;gap:6px;margin:9px 0;color:#7681a1}
+#steps div {border-radius:8px;padding:8px 4px;flex:1;background:#eff4ff;color:#294a87;text-align:center;font-size:12px}
+#steps div:nth-child(2){background:#f4f4f7;color:#515e77}
+#steps div:last-child{background:#e2f6ef;color:#006953}
+#steps b{display:block;font-size:14px}
+#floor {color:var(--ink);font-weight:550}
+#cadence {font-size:12px;margin-top:3px}
+#cadence.caution {color:#92400e;background:#fff2d6;padding:6px;border-radius:6px}
 #criteria {border-block:1px solid var(--line)}
 #criteria summary {padding:14px 0;flex-wrap:wrap}
 #targets {order:4;flex-basis:100%;color:var(--deep)}
