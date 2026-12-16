@@ -1,20 +1,25 @@
-# Picking a wait limit
+# Sending, reading and processing
 
-Choose the longest pause your application can tolerate. An update every 50 ms gives 20 updates per second. A 200 ms pause spans four updates. Shorter waits leave more room for calculation and display.
+**One sample** contains all channels at one instant. At 500 Hz, samples are 2 ms apart.
 
-| Using 500 Hz, 25 samples per send, 5 ms processing | Best case |
+| With 25 samples sent together | Recorded | Wait for the group | Earliest feedback with 5 ms of work |
+|---|---:|---:|---:|
+| Oldest sample (#1) | 0 ms | 48 ms | 53 ms after recording |
+| Latest sample (#25) | 48 ms | 0 ms | 5 ms after recording |
+
+There are 24 intervals between these samples. Groups leave every 50 ms. Delivery and the next calculation can add time.
+
+## Window, sender and receiver settings
+
+| Control | Effect |
 |---|---|
-| Time between full sends | 25 ÷ 500 = 50 ms |
-| Waiting to fill a group | (25 − 1) ÷ 500 = 48 ms |
-| First sample to feedback | At least 48 + 5 = 53 ms |
-| Last sample to feedback | At least 5 ms |
+| Sender group size | Auto aims for a send every 4 ms in simulation, giving 2 samples at 500 Hz and 4 at 1,000 Hz. Enter 1 to send individually. Live devices control their own sends. |
+| Limit per read | Leave blank for Auto. If 25 samples are ready and the limit is 10, LSL returns 10 and keeps 15 for later. |
+| Wait for more data | Keep 0 ms for immediate reads. A positive value lets LSL wait until the limit is reached or time runs out. |
+| Window | How much history one calculation uses. At 500 Hz a second holds 500 samples, regardless of group size. |
 
-Smaller groups reduce waiting and increase the number of calls. Repeat with **Receive only** to isolate processing. For a live source, the sender controls grouping.
+**Live LSL → Measure for 3 s** shows typical reads before processing. One read may split or combine sends. Recording-to-app estimates use device timestamps adjusted to the receiver clock. Isolating send-to-app time requires a separate send timestamp.
 
-## Checks
+**Flag pauses over** only sets an alert. At 20 updates/s, 50 ms spans one update and 200 ms spans four. Choose the longest interruption your app can tolerate.
 
-- **Longest wait** measures time without new data at the app, including the start and end. One read may combine sends. A delay shared by every group can leave gaps unchanged.
-- **Skipped update** means a missed calculation. **Drift** means the sampling clock gains or loses time. **Synchronization** compares the same event across devices.
-- **Other checks** lets you enforce separate limits on delivery and feedback. Older profiles keep their original limits. A sliding window measures feedback from its last sample. **p95** is the 95% mark after sorting delays.
-
-A retry records again. It cannot replace lost samples. See the report for the exact changes and LSL examples.
+[How pylsl reads data](https://github.com/labstreaminglayer/pylsl/blob/main/src/pylsl/inlet.py#L339-L369)

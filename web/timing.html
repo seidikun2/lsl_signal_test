@@ -1,27 +1,33 @@
 <div style="font:14px/1.5 system-ui,sans-serif;color:#35415d">
-<svg viewBox="0 0 480 193" role="img" aria-label="At 500 Hz, groups of 25 samples start every 50 ms. The first sample waits 48 ms before sending. With 5 ms processing the minimum is 53 ms for the first sample, 5 ms for the last." style="width:100%;height:auto;max-width:620px;display:block;margin:auto">
+<p><b>One sample</b> records all channels at one instant. At 500 Hz the sensor records one every 2 ms.</p>
+<svg viewBox="0 0 480 193" role="img" aria-label="At 500 Hz, groups of 25 samples start every 50 ms. The oldest sample waits 48 ms for the other 24. With 5 ms processing, feedback takes at least 53 ms from the oldest and 5 ms from the latest." style="width:100%;height:auto;max-width:620px;display:block;margin:auto">
  <rect width="480" height="193" rx="14" fill="#f6f7fc"/>
  <g font-size="13" fill="#293558" text-anchor="middle">
   <text x="240" y="23" font-weight="600">500 Hz · 25 samples per send · 5 ms of processing</text>
-  <text x="56" y="56">First</text><text x="276" y="56">Last</text><text x="425" y="56">Feedback</text>
-  <path d="M56 72H276" stroke-width="12" stroke-dasharray="2.1 7.07" stroke="#6445ce"/>
-  <path d="M276 72H425" stroke-width="3" stroke="#12a58b"/>
-  <path d="M56 66v12m220-12v12m149-12v12" stroke="#234" stroke-width="2"/>
-  <text x="56" y="99">0 ms</text><text x="276" y="99">48 ms</text><text x="425" y="99">≥ 53 ms</text>
+  <text x="56" y="56">Oldest · #1</text><text x="350" text-anchor="end" y="56">Latest · #25</text><text x="392" text-anchor="start" y="56">Feedback</text>
+  <path d="M56 72H356" stroke-width="12" stroke-dasharray="2.1 10.4" stroke="#6445ce"/>
+  <path d="M356 72H387.25" stroke-width="3" stroke="#12a58b"/>
+  <path d="M56 66v12m300-12v12m31.25-12v12" stroke="#234" stroke-width="2"/>
+  <text x="56" y="99">0 ms</text><text x="350" text-anchor="end" y="99">48 ms</text><text x="392" text-anchor="start" y="99">≥ 53 ms</text>
   <rect x="22" y="113" width="214" height="58" rx="8" fill="#e4e6ff"/>
   <rect x="244" y="113" width="214" height="58" rx="8" fill="#d5f3ed"/>
-  <text x="129" y="135">First sample waits</text><text x="351" y="135">Last sample waits</text>
+  <text x="129" y="135">From sample #1</text><text x="351" y="135">From sample #25</text>
   <text x="129" y="157" font-weight="650">48 + 5 = 53 ms or more</text><text x="351" y="157" font-weight="650">5 ms or more</text>
  </g>
 </svg>
-<p><b>Processing time</b> · Use the time your algorithm needs for one update per signal. The test simulates that work.</p>
-<p><b>Max wait for data</b> · Set the longest pause your app allows per signal. At 20 updates/s, 50 ms is one update and 200 ms is four. A larger limit only changes the alert.</p>
-<p><b>Reduce delays</b> · Send smaller groups, read without waiting and shorten the calculation. A larger window mainly delays the first result.</p>
+<p>All 25 travel together. The oldest waits for the other 24, adding 48 ms. The latest can leave immediately. Delivery can add time to both.</p>
+<p><b>Processing time</b> · Enter the work your app does per signal per update.</p>
+<p><b>Flag pauses over</b> · Set the longest pause your app allows per signal. At 20 updates/s, 50 ms is one update and 200 ms is four. A larger limit only changes the alert.</p>
+<details><summary>Why does the sample count change?</summary>
+<p><b>Sender</b> · The simulator aims to send every 4 ms. That gives 2 samples at 500 Hz and 4 at 1,000 Hz. Set a fixed group size to compare rates. Live devices choose their own groups.</p>
+<p><b>Receiver</b> · One read is everything LSL returns in one call. It may split or combine sends. If 25 samples are ready and the limit is 10, the other 15 stay for later reads. A wait of 0 takes available data immediately.</p>
+<p><b>Calculation</b> · A window is the history used for one result. At 500 Hz, a one-second window uses 500 samples even if the device sends two at a time.</p>
+<p><b>Live LSL</b> · Measure for 3 s to see typical reads before processing. Estimates use device timestamps adjusted to the receiver clock. The preview saves no data.</p>
+</details>
 <details><summary>How the times are measured</summary>
-<p>One sample every 2 ms at 500 Hz. A full group of 25 spans 24 intervals, or 48 ms. Groups start every 50 ms. Network, buffers and a busy processor can add time.</p>
-<p>A gap is the time between groups the app receives. LSL may combine sends in one read. We also check the wait at the start and end.</p>
-<p><b>Recording to app</b> includes time spent filling the group. <b>Send to app</b> starts when the group leaves the sender. It requires a send time stamp.</p>
-<p><b>Recording to feedback</b> ends when calculation finishes. A sliding window uses its last sample. With ordered groups we check each sample.</p>
+<p>A gap is the time between reads that returned data. We also check the wait at the start and end.</p>
+<p><b>Recording to app</b> includes waiting for the rest of the group. <b>Send to app</b> starts when the group leaves the sender. It requires a send time stamp.</p>
+<p><b>Recording to feedback</b> ends when calculation finishes. For a sliding window, timing starts at the most recent measurement in that window. With ordered groups we check each sample.</p>
 <svg viewBox="0 0 480 108" role="img" aria-label="Drift grows over time. A fixed separation between reference pulses shows an alignment error." style="width:100%;height:auto;margin:12px auto;display:block;max-width:680px">
  <g fill="#f6f7fc"><rect width="235" height="108" rx="12"/><rect x="245" width="235" height="108" rx="12"/></g>
  <g font-size="12" fill="#263353" text-anchor="middle" font-weight="600"><text x="118" y="23">Drift grows over time</text><text x="362" y="23">Signals out of sync</text></g>

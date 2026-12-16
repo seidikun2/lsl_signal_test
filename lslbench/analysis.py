@@ -269,12 +269,18 @@ def _stream(s, simulated, limits, strict_timing=False):
     r.update(pull_max_samples=s.get("pull_max_samples"), read_count=0, newest_age_ms=None,
              newest_max_ms=None, read_size=None, window_samples=s.get("window_samples", 0),
              step_samples=s.get("step_samples"), updates=None, update_period_ms=None, skipped=None, update_pending=None)
+    r.update(oldest_at_read_ms=None, latest_at_read_ms=None)
     age = latency = waiting = result_age = service = None
     if n and r["pauses_over"] is not None:
         r.update(read_count=len(ends), read_size=float(np.median(np.diff(np.r_[-1, ends]))))
         if np.isfinite(local).all():
             age = (received - local) * 1000
             grade_delay(age, "age", "Sample age", ends)
+            # One pair per nonempty receiver read. Do not infer the sender's batch boundaries.
+            if ordered and np.all(np.diff(local) > 0) and np.all(age >= 0):
+                starts = np.r_[0, ends[:-1] + 1]
+                r["oldest_at_read_ms"] = float(np.median(age[starts]))
+                r["latest_at_read_ms"] = float(np.median(age[ends]))
             r.update(newest_age_ms=float(np.percentile(age[ends], 95)), newest_max_ms=float(age[ends].max()))
         if latest and r["step_samples"]:
             # The latest-window consumer can emit at most one update per delivery.

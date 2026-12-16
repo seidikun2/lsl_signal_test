@@ -77,14 +77,31 @@ aside .pair {gap:10px}
 #budget {border-top:1px solid var(--line);padding-top:10px;font-size:13px}
 #budget .inline {justify-content:space-between}
 #exampleSignal {max-width:65%;min-height:28px;padding:3px 6px;font-size:12px}
-#steps {display:flex;align-items:center;gap:6px;margin:9px 0;color:#7681a1}
-#steps div {border-radius:8px;padding:8px 4px;flex:1;background:#eff4ff;color:#294a87;text-align:center;font-size:12px}
-#steps div:nth-child(2){background:#f4f4f7;color:#515e77}
-#steps div:last-child{background:#e2f6ef;color:#006953}
-#steps b{display:block;font-size:14px}
-#floor {color:var(--ink);font-weight:550}
-#cadence {font-size:12px;margin-top:3px}
-#cadence.caution {color:#92400e;background:#fff2d6;padding:6px;border-radius:6px}
+#sampleRate {margin:4px 0 8px}
+#delivery {background:#f7f8fd;border-radius:10px;padding:12px 14px}
+#delivery>strong+small {display:inline;margin-left:5px}
+#delivery .schedule {font-size:12px;margin-top:3px}
+#liveTools {padding-top:10px}
+.timeRow {display:grid;grid-template-columns:104px 1fr auto;align-items:center;gap:12px;margin:9px 0;font-size:12px;color:#465474}
+.timeRow strong {min-width:76px;text-align:right;font-variant-numeric:tabular-nums;color:#213150}
+.track {background:#e8ebf3;display:flex;border-radius:4px;height:10px;overflow:hidden}
+.track i,.timeKey span::before {background:#6155d5}
+.track b,.timeKey span+span::before {background:#009580}
+.timeKey {display:flex;flex-wrap:wrap;gap:4px 15px;font-size:12px;margin:6px 0}
+.timeKey span::before {content:'';display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
+#cadence {font-size:12px;margin-top:6px;color:#92400e;background:#fff2d6;padding:6px;border-radius:6px}
+#reader {border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+#reader summary {padding:12px 0;flex-wrap:wrap}
+#reader small {line-height:1.45}
+#readMode {color:var(--deep)}
+#readExample {margin:12px 0}
+#instant {margin-bottom:14px}
+@media (max-width:510px){
+ .timeRow {grid-template-columns:auto 1fr auto;gap:7px;font-size:11px}
+ .timeRow strong {min-width:0}
+ #delivery>strong+small {display:block;margin-left:0}
+ #exampleSignal {max-width:100%}
+}
 #criteria {border-block:1px solid var(--line)}
 #criteria summary {padding:14px 0;flex-wrap:wrap}
 #targets {order:4;flex-basis:100%;color:var(--deep)}

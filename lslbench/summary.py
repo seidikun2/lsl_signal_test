@@ -88,7 +88,7 @@ def _archive(d):
     measures = [("drift_ppm", "Rate ppm", "drift_ppm", "Sampling rate"),
                 ("peak_drift_ms", "Drift", "drift_ms", "Accumulated drift"),
                 ("age" + suffix, "Read " + unit, "age_ms", "Sample age"),
-                ("newest_max_ms" if strict else "newest_age_ms", "Last sample " + unit, None, ""),
+                ("newest_max_ms" if strict else "newest_age_ms", "Latest in read " + unit, None, ""),
                 ("latency" + suffix, "Transit " + unit, "latency_ms", "Transport latency"),
                 ("result" + suffix, "Result " + unit, "result_ms", "Result age")]
     measures = [m for m in measures if any(s.get(m[0]) is not None for s in rows)]
@@ -183,7 +183,7 @@ def _change(p, d):
     if old["pull_timeout_ms"]:
         changes.append(f'removed the {fmt(old["pull_timeout_ms"])} ms read wait')
     if old["pull_max_samples"]:
-        changes.append("let the reader choose a group size")
+        changes.append("restored the automatic limit per read")
     changes.append("checked for data more often")
     return "We " + (", ".join(changes[:-1]) + " and " if len(changes)>1 else "") + changes[-1] + "."
 
@@ -321,7 +321,7 @@ def _bars(points, d, line):
         info = '<div class="scope">Bars show pauses only. Symbols below include all checks, including missed updates.</div>'
     if key == "result":
         window = d["processing"].get("window_ms") or d["processing"].get("window_samples")
-        start = "the newest sample in each window" if window else "each processed sample"
+        start = "the most recent measurement in each window" if window else "each processed sample"
         info = f'<div class="scope">From {start} to the end of the calculation, including delivery and waiting.</div>'
     return (f'<div class="plotlabel">{metric} (ms) · {legend}dashed line = {fmt(target)} ms target</div>'
             + info + f'<div class="chartscroll"><div class="columns{" paired" if paired else ""}" style="--n:{len(bars)}">'
@@ -338,7 +338,7 @@ def _comparison(d, points, many):
     columns = [("max_gap", "Longest wait", limits.get("max_gap_ms"))]
     if limits.get("check_delays", True):
         columns.extend([("latency", "Send → app", limits["latency_ms"]),
-                        ("age", "Last sample → app" if fresh else "Recording → app", limits["age_ms"]),
+                        ("age", "Latest in read → app" if fresh else "Recording → app", limits["age_ms"]),
                         ("result", "Recording → feedback", limits["result_ms"])])
     else:
         columns.extend([("work", "Processing", None), ("latency", "Send → app", None)])
@@ -454,7 +454,7 @@ def _checks(d, p):
         if key == "max_gap" and p["after"]:
             continue
         if key == "age" and d["limits"].get("freshness"):
-            name = "Last sample to app"
+            name = "Latest in read → app"
         if key == shown or p["before"].get(key) is None:
             continue
         target = d["limits"][limit]
@@ -471,7 +471,7 @@ def _checks(d, p):
     note = ""
     if d["limits"].get("check_delays", True):
         if d["processing"].get("window_ms") or d["processing"].get("window_samples"):
-            note = '<p class="scope">Feedback delay starts at the last sample in a window and ends after processing.</p>'
+            note = '<p class="scope">Feedback delay starts at the most recent measurement in a window and ends after processing.</p>'
     elif p["before"].get("work") is not None and not p["after"]:
         note = (f'<p class="scope">Processing per signal · requested {fmt(p["work_ms"])} ms · '
                 f'measured {fmt(p["before"]["work"])} ms (p95). '
@@ -500,7 +500,7 @@ def _overview(d, combined):
     if not d["limits"].get("check_delays", True):
         rule = "No feedback deadline"
     elif d["limits"].get("freshness"):
-        rule = "Largest delay for the last sample in each group and each feedback calculation"
+        rule = "Largest delay for the most recent measurement in each read and each feedback calculation"
     if "max_gap_ms" in d["limits"]:
         rule = f'Max wait {fmt(d["limits"]["max_gap_ms"])} ms · {rule}'
     head = f'<div class="trialtitle">{_title(d)}</div>'

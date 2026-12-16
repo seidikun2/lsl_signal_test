@@ -81,7 +81,7 @@ function showTargets(){
   }
   $('#timingRule').value=fresh?'fresh':'all';
   $('#ruleHint').textContent=fresh?
-    'Check the last sample of every read and every result. Early and late times both count.':
+    'Check the most recent reading in each group and every result. Early and late times both count.':
     (cfg.strict_timing?'Check the largest delay in each run.':'Use p95, the time at the 95% mark when delays are sorted. A few can be slower.');
   $('#strictText').textContent=fresh?'Use peaks for other delays too':'Fail on any delay above its limit';
 }
@@ -95,59 +95,13 @@ function preset(freshness,age_ms,result_ms){
 $('#freshPreset').onclick=()=>preset(true,250,500);
 $('#benchPreset').onclick=()=>preset(false,15,25);
 
-// One source at a time. A sample group is a sender batch, not a network packet.
-function estimateTiming(times,method){
-  const sources=stress()?cfg.sweep.rates.map(rate=>({name:'',rate,ppm:cfg.sweep.ppm})):senders();
-  $('#budget').hidden=!sources.length;
-  if(!sources.length)return;
-  const picker=$('#exampleSignal'), previous=picker.value;
-  const names=sources.map(s=>(s.name?s.name+' · ':'')+number(s.rate)+' Hz');
-  if(names.join('|')!==picker.dataset.names){
-    picker.replaceChildren(...names.map(name=>new Option(name,name)));
-    picker.dataset.names=names.join('|');
-    if(names.includes(previous))picker.value=previous;
-  }
-  const s=sources[Math.max(0,picker.selectedIndex)], p=cfg.processing, calc=method!=='read';
-  const hz=s.rate*(simulated()?1+(s.ppm||0)/1e6:1);
-  // Match the nearest-even rounding used in transmission.push_size.
-  const auto=hz*.004, rounded=auto%2===.5?Math.floor(auto):Math.round(auto);
-  const group=cfg.push_samples||(simulated()?Math.max(1,rounded):0);
-  const link=simulated()?cfg.simulation.link_ms:0;
-  const wait=1000*(group-1)/hz, cadence=1000*group/hz;
-  const samples=method==='window'?(p.window_samples||Math.max(1,Math.round(p.window_ms*s.rate/1000))):calc?p.block_samples:1;
-  const tick=method==='window'&&p.window_ms?Math.max(1,Math.round(p.step_ms*s.rate/1000)):p.block_samples;
-  const step=tick*1000/hz, pause=Number($('#pause').value);
-  const ms=v=>number(+v.toFixed(3))+' ms';
-  const span=base=>times.length===1?ms(base+times[0]):number(+(base+times[0]).toFixed(3))+'–'+ms(base+times.at(-1));
-  const card=(title,value)=>`<div>${title}<b>${value}</b></div>`;
-  $('#steps').innerHTML=card(group?`Fill ${group} sample${group===1?'':'s'}`:'Fill group',group?ms(wait):'Unknown')+
-    ' + '+card('Delivery & queue',link?`≥ ${ms(link)}`:'Test to measure')+(calc?' + '+card('Processing',span(0)):'');
-  $('#budgetLabel').textContent=calc?'Minimum feedback delay per group':'Minimum wait for a group';
-  const first=(group?Math.ceil(samples/group)*group:samples)-1;
-  const start=span(first*1000/hz+link);
-  const least=span(link);
-  const firstSample=group?`First sample ≥ ${span(wait+link)} · `:'';
-  $('#floor').textContent=calc?firstSample+`Last sample ≥ ${least}`:
-    `First data ≥ ${start} after start`;
-  const over=calc&&times.at(-1)*sources.reduce((sum,v)=>sum+1/(method==='window'&&p.window_ms?
-    Math.max(1,Math.round(p.step_ms*v.rate/1000))*1000/v.rate:p.block_samples*1000/v.rate),0);
-  const peak=stress()?times.at(-1)/step:over;
-  const notices=[];
-  if(group&&cadence>pause+1e-8)notices.push(`Sends every ${ms(cadence)} exceed the ${ms(pause)} limit.`);
-  else if(group&&Math.abs(cadence-pause)<1e-8)notices.push(`Sends every ${ms(cadence)} leave no margin for variation.`);
-  if(calc&&peak>=1-1e-9)notices.push(`Processing needs ${number(Math.round(100*peak))}% of one worker at the highest load.`);
-  if(calc&&group>tick&&method==='window')notices.push('A send spans more than one update. Try smaller groups.');
-  if(calc&&cfg.limits.check_delays&&times.at(-1)+link>cfg.limits.result_ms)notices.push('Processing and added delay alone exceed the feedback limit.');
-  const info=[];
-  if(group)info.push(`Send every ${ms(cadence)}`);
-  if(calc)info.push(`Update every ${ms(step)}`);
-  if(method==='window')info.push(`First window result ≥ ${start} from start`);
-  if(calc&&pause>step*1.01)info.push(`Wait limit covers ${number(+(pause/step).toFixed(1))} updates`);
-  if(!simulated())info.push(group?'Assumed group size':'Device grouping unknown');
-  $('#cadence').classList.toggle('caution',!!notices.length);
-  $('#cadence').textContent=notices.length?notices.join(' '):info.join(' · ');
-}
 $('#exampleSignal').onchange=updatePlan;
+$('#preview').onclick=measureLive;
+$('#instant').onclick=()=>{
+  cfg.processing.pull_timeout_ms=cfg.processing.pull_max_samples=0;
+  $('#timeout').value='0';$('#pullSize').value='';
+  updatePlan();
+};
 
 function updatePlan(){
   showTargets();
@@ -159,16 +113,18 @@ function updatePlan(){
   $('#costName').textContent='Processing time (ms)';
   $('#stepHint').textContent=windowed?'How often the application needs a new calculation.':'Wait for this many samples before calculating.';
   $('#workSize').textContent=byTime?'Window (seconds)':'Window (samples)';
-  $('#workStep').textContent=byTime?'Update every (ms)':windowed?'New samples per update':'Samples per chunk';
+  $('#workStep').textContent=byTime?'Update every (ms)':windowed?'New samples per update':'Samples per calculation';
   inputError='';
   try{
-    if(!$('#pause').validity.valid||!$('#pause').value)throw Error('Enter a positive maximum wait in milliseconds.');
+    if(!$('#pause').validity.valid||!$('#pause').value)throw Error('Enter a positive pause limit in milliseconds.');
     if(!$('#duration').value||!$('#duration').validity.valid)throw Error('Use 1 to 3,600 seconds per run.');
     if(!$('#repeats').value||!$('#repeats').validity.valid)throw Error('Choose 1 to 50 repeats.');
     if(stress()){
       cfg.sweep.channels=parseRange($('#channels').value,'channels');
       cfg.sweep.rates=parseRange($('#rates').value,'sampling rates');
     }
+    if(!$('#push').validity.valid||!$('#pullSize').validity.valid)throw Error('Use whole groups of up to 4,096 samples, or leave blank for Auto.');
+    if(!$('#timeout').value||!$('#timeout').validity.valid)throw Error('Use a receiver wait from 0 to 250 ms.');
     const times=read?[0]:parseRange($('#delay').value,'processing time');
     if(times.at(-1)>1000)throw Error('Processing time cannot exceed 1,000 ms.');
     if(method==='chunk'&&!times[0])throw Error('Choose a positive time per chunk or Receive only.');
@@ -193,7 +149,7 @@ function updatePlan(){
       $('#estimate').textContent='Add a source to start.';
     }
   }catch(e){$('#budget').hidden=true;inputError=e.message; $('#summary').textContent='Check your settings';$('#estimate').textContent='';$('#combinations').textContent=''}
-  $('#start').disabled=busy||!!inputError||(!stress()&&!senders().length);
+  $('#start').disabled=busy||measuring||!!inputError||(!stress()&&!senders().length);
   const injected=simulated()&&(Object.values(cfg.simulation).some(Boolean)||(stress()?cfg.sweep.ppm:cfg.senders.some(s=>s.ppm)));
   const message=inputError||(injected?'A simulated fault is active. Restore defaults for a normal run.':'');
   $('#warning').textContent=message;
@@ -222,6 +178,7 @@ function processingControls(){
 }
 
 function render(){
+  preview=null;
   const choice=simulated()?cfg.test:'live';
   document.querySelectorAll('[data-test]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.test===choice)));
   $('#ranges').hidden=!stress();
@@ -229,8 +186,11 @@ function render(){
   $('#skewField').hidden=stress();
   $('#sweepField').hidden=!stress();
   $('#faults').hidden=!simulated();
-  $('#pushLabel').textContent=simulated()?'Samples per send':'Samples per send (estimate)';
-  $('#pushHelp').textContent=simulated()?'0 groups about 4 ms of data.':'For the diagram only. 0 means unknown.';
+  $('#pushLabel').textContent=simulated()?'Sender group size (samples)':'Device group size, if known (samples)';
+  $('#push').placeholder=simulated()?'Auto · about 4 ms per send':'Unknown';
+  $('#pushHelp').textContent=simulated()?
+    'Leave blank to adapt to the rate. Enter 1 for individual sends or 25 to send 25 samples together.':
+    'Optional estimate for the diagram. Only the device can change what it sends.';
   $('#channels').value=cfg.sweep.channels.join(' ');
   $('#rates').value=cfg.sweep.rates.join(' ');
   $('#channels').oninput=$('#rates').oninput=$('#delay').oninput=updatePlan;
@@ -242,8 +202,13 @@ function render(){
     ['link',cfg.simulation,'link_ms'],['jitter',cfg.simulation,'jitter_periods'],
     ['skew',cfg.simulation,'skew_ms'],['drop',cfg.simulation,'gap_ms'],['sweepPpm',cfg.sweep,'ppm'],
     ['batch',cfg.recovery,'batch_samples'],['cpu',cfg.recovery,'cpu_percent']]){
-    const field=$('#'+id);field.value=obj[key];
-    field.oninput=()=>{obj[key]=field.valueAsNumber;updatePlan()};
+    const field=$('#'+id), auto=id==='push'||id==='pullSize';
+    field.value=auto&&!obj[key]?'':obj[key];
+    field.oninput=()=>{
+      if(id==='push')preview=null;
+      obj[key]=auto&&!field.value?0:field.valueAsNumber;
+      updatePlan();
+    };
   }
   const oldRates=stress()?cfg.sweep.rates:senders().map(v=>v.rate);
   $('#pause').value=cfg.limits.max_gap_ms??Math.max(250,4000/Math.min(...oldRates));
@@ -270,7 +235,7 @@ document.querySelectorAll('[data-test]').forEach(button=>button.onclick=()=>{
 });
 function loadProfile(profile){
   cfg={...structuredClone(profile),real:cfg.real};
-  $('#advanced').open=$('#faults').open=$('#criteria').open=false;
+  $('#reader').open=$('#advanced').open=$('#faults').open=$('#criteria').open=false;
   expanded=false;
   render();
 }
@@ -326,7 +291,7 @@ $('#history').onclick=()=>page(true);$('#home').onclick=$('#new').onclick=()=>pa
 function stage(s){
   clearTimeout(pollTimer);
   busy=['running','stopping'].includes(s.phase);
-  $('#layout').inert=busy;
+  $('#layout').inert=busy||measuring;
   updatePlan();
   const p=$('#progress');
   p.hidden=s.phase==='idle';
@@ -357,6 +322,7 @@ $('#start').onclick=async()=>{
   try{
     check();
     $('#start').disabled=true;
+    preview=null;
     stage(await api('run',cfg));
     $('#progress').scrollIntoView({block:'nearest'});
   }catch(e){$('#start').disabled=false;notify(e.message)}

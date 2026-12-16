@@ -49,7 +49,7 @@ sent = lsl.local_clock()
 outlet.push_chunk([[0.1, sent], [0.2, sent]], timestamp=[t - 0.002, t])</pre>
   </details>
   <details><summary>Read without waiting and measure delivery</summary>
-    <p>Start this receiver after creating the sender. A timeout is the longest a read may wait to collect more samples. Zero returns the available data immediately.</p>
+    <p>Start this receiver after creating the sender. Each call takes up to 512 available samples immediately. The oldest and latest rows show how long the two ends of a read took to reach the app.</p>
     <pre>import pylsl as lsl
 streams = lsl.resolve_byprop("name", "Demo", timeout=5)
 if len(streams) != 1:
@@ -61,7 +61,8 @@ rows, stamps = inlet.pull_chunk(timeout=0, max_samples=512)
 read = lsl.local_clock()
 if stamps:
     delivery_ms = (read - rows[-1][-1]) * 1000
-    time_to_read_ms = (read - stamps[-1]) * 1000
+    oldest_ms = (read - stamps[0]) * 1000
+    latest_ms = (read - stamps[-1]) * 1000
     pending = inlet.samples_available()</pre>
   </details>
   <details><summary>Update a window without stopping the reader</summary>

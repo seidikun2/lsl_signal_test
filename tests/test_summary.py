@@ -70,7 +70,7 @@ def test_consumer_and_strict_peaks_are_visible_without_private_payloads():
     run = report(cfg, [s], "fail")
     run.update(processing=dict(block_samples=5, delay_ms=3), strict_timing=True)
     html = standalone([compact(run)])
-    assert "Result max" in html and "42 !" in html and "Last sample max" in html
+    assert "Result max" in html and "42 !" in html and "Latest in read max" in html
     assert "2 received samples unfinished" in html
     assert "123456789" not in html and "push_chunk(" not in html
 

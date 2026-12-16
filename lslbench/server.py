@@ -10,8 +10,8 @@ from uuid import uuid4
 
 from lslbench import summary
 from lslbench.lessons import LESSONS, lesson
-from lslbench.bench import execute
-from lslbench.settings import BASE, read_config, validate
+from lslbench.bench import execute, run_case
+from lslbench.settings import BASE, plan, read_config, validate
 
 
 def run_id():
@@ -24,6 +24,8 @@ class Controller:
         self.directory = directory
         self.lock = threading.RLock()
         self.cancel = threading.Event()
+        self.preview_done = threading.Event()
+        self.preview_done.set()
         self.state = {"phase": "idle"}
         self.worker = None
         self.closing = False
@@ -42,12 +44,40 @@ class Controller:
                     continue
         return items
 
+    def _reserve(self):
+        if self.closing or not self.preview_done.is_set() or self.worker and self.worker.is_alive():
+            raise ValueError("Wait for the previous test to finish.")
+        self.cancel.clear()
+
+    def preview(self, request):
+        """One short, receive-only measurement. Return timing statistics, never the signal."""
+        if not isinstance(request, dict):
+            raise ValueError("Select a live sender.")
+        cfg = validate(dict(read_config(), mode="real", test="sync", duration=3, repeats=1,
+                            real=[request.get("sender")], recovery={}, processing={
+                                key: request.get(key, 0) for key in ("pull_timeout_ms", "pull_max_samples")
+                            }))
+        with self.lock:
+            self._reserve()
+            self.preview_done.clear()
+        try:
+            case = run_case(cfg, plan(cfg)[0], self.cancel, lambda *_: None)
+            if case is None:
+                raise ValueError("Measurement stopped.")
+            if case.get("error") or case["cleanup"] != "clean":
+                raise ValueError(case.get("error") or "Check receiver shutdown.")
+            row, = case["streams"]
+            if row["read_count"] < 2:
+                raise ValueError("Too few groups arrived in 3 s. Check the sender or run a longer test.")
+            return {k: row[k] for k in ("read_count", "read_size", "typical_gap_ms", "oldest_at_read_ms",
+                                        "latest_at_read_ms", "push_samples")}
+        finally:
+            self.preview_done.set()
+
     def start(self, cfg):
         cfg = validate(cfg)
         with self.lock:
-            if self.closing or self.worker and self.worker.is_alive():
-                raise ValueError("Wait for the previous test to finish.")
-            self.cancel.clear()
+            self._reserve()
             key = run_id()
             self.cfg = cfg
             self.state = dict(phase="running", id=key, progress=0, message="Preparing acquisition")
@@ -57,6 +87,8 @@ class Controller:
 
     def stop(self):
         with self.lock:
+            if not self.preview_done.is_set():
+                self.cancel.set()
             if self.state["phase"] == "running":
                 self.state.update(phase="stopping", message="Closing connections")
                 self.cancel.set()
@@ -66,6 +98,7 @@ class Controller:
         with self.lock:
             self.closing = True
             self.stop()
+        self.preview_done.wait()
         if self.worker:
             self.worker.join()
 
@@ -88,7 +121,7 @@ class Controller:
 
 
 ASSETS = {"index.html": "text/html", "bench.css": "text/css", "app.js": "text/javascript",
-          "senders.js": "text/javascript",
+          "senders.js": "text/javascript", "timing.js": "text/javascript",
           "inter.woff2": "font/woff2", "icon.svg": "image/svg+xml"}
 DOWNLOADS = {"summary.html": "text/html", "report.html": "text/html", "metrics.json": "application/json",
              "metrics.csv": "text/csv", "config.json": "application/json"}
@@ -179,6 +212,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 <= size <= 131072:
                 raise ValueError("Configuration file too large.")
             payload = json.loads(self.rfile.read(size) or b"{}")
+            if self.path == "/api/preview":
+                return self.reply(ctrl.preview(payload))
             if self.path == "/api/run":
                 return self.reply(ctrl.start(payload))
             if self.path == "/api/validate":

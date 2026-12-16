@@ -64,22 +64,27 @@
           <div class="fields">
             <div class="pair">
               <label id="workFields"><span id="costName">Processing time (ms)</span><input id="delay" placeholder="1 5 10">
-                <small>Per signal. Try 1 5 10 for three tests.</small>
+                <small>Work per signal. Enter 1 5 10 to test three loads.</small>
               </label>
-              <label>Max wait for data (ms)<input id="pause" type="number" step="any" min="0.01" max="3600000" required>
-                <small>Alert limit only. It never speeds up delivery.</small>
+              <label>Flag pauses over (ms)<input id="pause" type="number" step="any" min="0.01" max="3600000" required>
+                <small>An alert for gaps in delivery. It adds no delay.</small>
               </label>
             </div>
             <div id="budget" aria-live="polite">
-              <div class="inline"><strong id="budgetLabel">Minimum delay per group</strong><select id="exampleSignal" aria-label="Estimate for signal or rate"></select></div>
-              <div id="steps"></div><p id="floor"></p>
-              <p id="cadence"></p>
+              <div class="inline"><strong id="budgetLabel">How the data arrives</strong><select id="exampleSignal" aria-label="Show timing for this signal or rate"></select></div>
+              <p id="sampleRate"></p>
+              <div id="delivery"></div>
+              <div class="inline" id="liveTools" hidden>
+                <button id="preview" class="accent compact">Measure for 3 s</button>
+                <small>Selected signal only. Nothing saved.</small>
+              </div>
+              <p id="cadence" hidden></p>
             </div>
           </div>
         </section>
         <section class="card extras">
           <details id="advanced">
-            <summary>Window, updates and data transfer</summary>
+            <summary>Window, sender and receiver settings</summary>
             <div class="fields">
               <label>How to process the signal
                 <select id="workMode">
@@ -91,14 +96,25 @@
                 <label id="historyField"><span id="workSize">Window (seconds)</span><input id="windowSize" type="number" min="0.001" step="any"><small>How much signal each calculation uses.</small></label>
                 <label><span id="workStep">Update every (ms)</span><input id="block" type="number" step="any"><small id="stepHint"></small></label>
               </div>
+              <label id="pushField"><span id="pushLabel">Sender group size (samples)</span>
+                <input id="push" type="number" min="0" max="4096" placeholder="Auto">
+                <small id="pushHelp"></small>
+              </label>
+              <details id="reader">
+                <summary>Receiver settings <small id="readMode"></small></summary>
+                <div class="pair">
+                  <label>Limit per read (samples)<input id="pullSize" type="number" min="0" max="4096" placeholder="Auto">
+                    <small>One read takes up to this many samples from LSL. Leave blank for Auto. The rest stay for the next read.</small>
+                  </label>
+                  <label>Wait for more data (ms)<input id="timeout" type="number" min="0" max="250" step="any">
+                    <small>Use 0 for immediate reads. A positive value lets LSL wait for the limit or until this time runs out.</small>
+                  </label>
+                </div>
+                <p id="readExample"></p>
+                <button class="compact" id="instant">Use recommended settings</button>
+              </details>
               <div class="pair">
-                <label id="pushField"><span id="pushLabel">Samples per send</span><input id="push" type="number" min="0"><small id="pushHelp"></small></label>
-                <label>Max samples per read<input id="pullSize" type="number" min="0"></label>
-                <label>Max read wait (ms)<input id="timeout" type="number" min="0" step="any"></label>
-              </div>
-              <p>Smaller sends reduce waiting. More sends cost more CPU. A zero read wait takes available data immediately.</p>
-              <div class="pair">
-                <label id="batchField">Samples per chunk on retry<input id="batch" type="number" min="0"><small>0 keeps the original size.</small></label>
+                <label id="batchField">Samples per calculation on retry<input id="batch" type="number" min="0"><small>0 keeps the original size.</small></label>
                 <label>CPU limit (% of one core)<input id="cpu" type="number" min="0" step="any"><small>0 disables the processor limit.</small></label>
               </div>
             </div>
@@ -137,7 +153,7 @@
                 <p>A steady stream can still arrive late. Use these limits if your application has a feedback deadline.</p>
                 <div class="pair"><button id="benchPreset">15 / 25 ms</button><button id="freshPreset">250 / 500 ms</button></div>
                 <label>Which samples count?
-                  <select id="timingRule"><option value="all">All samples</option><option value="fresh">Last sample in each group</option></select>
+                  <select id="timingRule"><option value="all">All samples</option><option value="fresh">Most recent reading in each group</option></select>
                 </label>
                 <p id="ruleHint"></p>
               </div>
@@ -163,5 +179,5 @@
 <dialog id="modal"></dialog>
 <div id="toast" role="alert" hidden></div>
 <template id="timing"><!--TIMING--></template>
-<script src="/senders.js"></script><script src="/app.js"></script>
+<script src="/timing.js"></script><script src="/senders.js"></script><script src="/app.js"></script>
 </body></html>

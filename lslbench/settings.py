@@ -91,8 +91,8 @@ def validate(config):
                              1, 4096, integer=True),
         window_samples=number(processing.get("window_samples", 0), "Latest window size",
                               0, 100000, integer=True),
-        pull_timeout_ms=number(processing.get("pull_timeout_ms", 0), "Pull timeout (ms)", 0, 250),
-        pull_max_samples=number(processing.get("pull_max_samples", 0), "Maximum pull size",
+        pull_timeout_ms=number(processing.get("pull_timeout_ms", 0), "Wait for more data (ms)", 0, 250),
+        pull_max_samples=number(processing.get("pull_max_samples", 0), "Limit per read (samples)",
                                 0, 4096, integer=True))
     window_ms = number(processing.get("window_ms", 0), "Window (ms)", 0, 60000)
     if window_ms:
@@ -101,7 +101,7 @@ def validate(config):
         cfg["processing"].update(window_ms=window_ms, step_ms=number(
             processing.get("step_ms", 50), "Update interval (ms)", .01, window_ms))
     cfg["strict_timing"] = config.get("strict_timing", False)
-    cfg["push_samples"] = number(config.get("push_samples", 0), "Samples per push", 0, 4096, integer=True)
+    cfg["push_samples"] = number(config.get("push_samples", 0), "Sender group size (samples)", 0, 4096, integer=True)
     cfg["sweep"]["ppm"] = number(grid.get("ppm", 0), "Sweep drift (ppm)", -50000, 50000)
     cfg["limits"]["result_ms"] = number(limits.get("result_ms", 25), "Result age limit (ms)", 0, 1e6)
     recovery = config.get("recovery", {})

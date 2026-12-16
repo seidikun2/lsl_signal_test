@@ -408,3 +408,30 @@ def test_delay_breakdown_uses_one_observation_and_marks_unreliable_device_time()
     s["timestamps"][1] = s["timestamps"][0]
     invalid, = trial(s, simulated=False)["streams"]
     assert invalid["slowest"] == pytest.approx(dict(queue=7, work=3))
+
+
+def test_live_estimates_compare_both_ends_of_each_read_on_the_receiver_clock():
+    s = capture(rate=500, duration=1)
+    s["received"] = np.repeat(s["timestamps"][24::25] + .010, 25)
+    s["timestamps"] += .3
+    s["correction"][:] = -.3
+    row, = trial(s, simulated=False)["streams"]
+    assert row["read_size"] == 25 and row["read_count"] == 20
+    assert row["oldest_at_read_ms"] == pytest.approx(58)
+    assert row["latest_at_read_ms"] == pytest.approx(10)
+    assert row["push_samples"] is None and row["latency_ms"] is None
+
+
+@pytest.mark.parametrize("problem", ["duplicate", "future", "offset"])
+def test_unreliable_device_clock_keeps_only_the_receiver_timing_in_preview(problem):
+    s = capture(rate=500, duration=1)
+    s["received"] = np.repeat(s["timestamps"][24::25] + .010, 25)
+    if problem == "duplicate":
+        s["timestamps"][1] = s["timestamps"][0]
+    elif problem == "future":
+        s["timestamps"] += .011
+    else:
+        s["correction"][1] = -.003
+    row, = trial(s, simulated=False)["streams"]
+    assert row["oldest_at_read_ms"] is row["latest_at_read_ms"] is None
+    assert row["read_size"] == 25 and row["typical_gap_ms"] == pytest.approx(50)

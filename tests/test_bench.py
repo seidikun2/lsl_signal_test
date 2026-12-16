@@ -147,3 +147,50 @@ def test_default_wait_and_backward_compatible_profiles():
     for change in ({"max_gap_ms": 0}, {"max_gap_ms": -50}, {"check_delays": "no"}):
         with pytest.raises(ValueError):
             validate(dict(read_config(), limits={**limits, **change}))
+
+
+def test_live_preview_returns_only_timing_and_keeps_test_settings(tmp_path, monkeypatch):
+    cfg = read_config()
+    ctrl = Controller(cfg, tmp_path)
+    sender = dict(name="Sensor", source_id="demo", rate=500, channels=64)
+    stats = dict(read_size=25, read_count=60, typical_gap_ms=50, push_samples=None,
+                 oldest_at_read_ms=58, latest_at_read_ms=10)
+
+    def capture(config, specs, cancel, progress):
+        assert config["mode"] == "real" and config["duration"] == 3
+        assert len(specs) == 1 and specs[0]["source_id"] == "demo"
+        p = config["processing"]
+        assert p["delay_ms"] == p["window_samples"] == p.get("window_ms", 0) == 0
+        assert p["pull_max_samples"] == 32 and p["pull_timeout_ms"] == 5
+        return dict(cleanup="clean", streams=[dict(stats, series={"rx": [123]}, name="Sensor")])
+
+    monkeypatch.setattr("lslbench.server.run_case", capture)
+    with pytest.raises(ValueError):
+        ctrl.preview(dict(sender=sender, pull_timeout_ms=-1))
+    assert ctrl.preview(dict(sender=sender, pull_timeout_ms=5, pull_max_samples=32)) == stats
+    assert ctrl.cfg == read_config() and ctrl.snapshot()["phase"] == "idle"
+    assert not list(tmp_path.iterdir())
+
+
+def test_preview_is_exclusive_and_quit_closes_the_receiver(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    ctrl = Controller(read_config(), tmp_path)
+    opened = threading.Event()
+    request = dict(sender=dict(name="Signal", rate=500, channels=2))
+
+    def capture(config, specs, cancel, progress):
+        opened.set()
+        assert cancel.wait(5)
+
+    monkeypatch.setattr("lslbench.server.run_case", capture)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(ctrl.preview, request)
+        assert opened.wait(5)
+        with pytest.raises(ValueError, match="previous test"):
+            ctrl.start(read_config())
+        with pytest.raises(ValueError, match="previous test"):
+            ctrl.preview(request)
+        ctrl.close()
+        with pytest.raises(ValueError, match="stopped"):
+            future.result(timeout=5)

@@ -22,9 +22,11 @@ The browser opens locally. For a first test, keep **Synchronization** and press 
 | Setting | Default | What changes |
 |---|---|---|
 | Processing time | 1 ms | Simulated work per signal per update. Enter `1 5 10` to test three loads. |
-| Max wait for data | 50 ms | Flag a longer pause on any signal. Raising the limit leaves delivery unchanged. |
+| Flag pauses over | 50 ms | Flag a longer pause on any signal. Raising the limit leaves delivery unchanged. |
 
-The default uses the last second of data every 50 ms. At 500 Hz, sending 25 samples together adds up to 48 ms before delivery. The diagram updates as you edit the settings.
+The default uses the last second of data every 50 ms. Leave **Receiver settings** on **Auto** and **0 ms** to read available data immediately.
+
+For a live signal, choose **Measure for 3 s** to see how much arrives together and estimate delivery time. The preview saves nothing.
 
 ## Results
 
@@ -36,4 +38,4 @@ Open **View report** to zoom in, compare retries and inspect LSL examples. Under
 
 Use **Quit** to stop the app. External senders keep running.
 
-[Metrics](docs/measurements.md) · [Test Wi-Fi or Ethernet](docs/network.md) · [Commands and builds](docs/distribution.md)
+[Samples, timing and controls](docs/measurements.md) · [Test Wi-Fi or Ethernet](docs/network.md) · [Commands and builds](docs/distribution.md)

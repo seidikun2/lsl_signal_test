@@ -86,7 +86,7 @@ function breakdown(v){
   const labels={before_send:'Before sending',delivery:'Delivery to app',to_app:'Recording to app',queue:'Waiting to start',work:'Processing'};
   const values=Object.entries(v.slowest);
   const total=values.reduce((sum,[,n])=>sum+n,0);
-  const sample=v.window_samples?'Last sample in window':'Per sample';
+  const sample=v.window_samples?'Most recent measurement in the window':'Per sample';
   const scope=values.length===2?'App only · check device times':sample;
   el.append(text('h3',`Slowest feedback · ${ms(total)} · ${scope}`));
   const bar=text('div',''), legend=text('div','');
@@ -120,14 +120,14 @@ function showMeasures(s,r,c,retry){
   }
   const count=v=>fmt(v),max=v=>'≤ '+ms(v);
   const limit=s?.silence_limit_ms??r?.silence_limit_ms??L.max_gap_ms;
-  row('Typical gap between groups','Median',s?.typical_gap_ms,r?.typical_gap_ms);
-  row('Longest gap between groups','For reference',s?.longest_gap_ms,r?.longest_gap_ms);
+  row('Typical time between reads with data','Median',s?.typical_gap_ms,r?.typical_gap_ms);
+  row('Longest time between reads with data','For reference',s?.longest_gap_ms,r?.longest_gap_ms);
   row('Longest wait including start and end',limit?max(limit):'For reference',s?.max_silence_ms,r?.max_silence_ms,ms,limit);
   row('Pauses over the limit','0',s?.pauses_over,r?.pauses_over,count,0);
   for(const [key,name] of [['latency','Send to app'],['age','Recording to app'],['result','Recording to feedback'],['timestamp','Time stamp error']]){
     const fresh=L.freshness&&(key==='age'||key==='result');
     const score=v=>v?.[key+'_checked_ms']??v?.[key+q];
-    const label=fresh&&key==='age'?'Last sample to app':name;
+    const label=fresh&&key==='age'?'Latest in read → app':name;
     const rule=fresh?'absolute peak':D.strict_timing?'peak':'p95';
     const enforce=key==='timestamp'||L.check_delays!==false;
     row(label+' · '+rule,enforce?max(L[key+'_ms']):'For reference',score(s),score(r),ms,enforce?L[key+'_ms']:null);
@@ -136,13 +136,18 @@ function showMeasures(s,r,c,retry){
     if(!D.strict_timing&&!fresh)
       row(name+' · peak','For reference',s?.[key+'_max_ms'],r?.[key+'_max_ms']);
     if(key==='age'){
-      row('Last sample to app · p95','For reference',s?.newest_age_ms,r?.newest_age_ms);
-      if(!fresh)row('Last sample to app · peak','For reference',s?.newest_max_ms,r?.newest_max_ms);
+      row('Latest in read → app · p95','For reference',s?.newest_age_ms,r?.newest_age_ms);
+      if(!fresh)row('Latest in read → app · peak','For reference',s?.newest_max_ms,r?.newest_max_ms);
     }
   }
   row('App to feedback · p95','For reference',s?.read_to_result_ms,r?.read_to_result_ms);
-  row('Already late at read','Completed results',s?.late_at_read,r?.late_at_read,count);
-  row('Samples per read (median)','For reference',s?.read_size,r?.read_size,count);
+  row('Late before processing','Completed results',s?.late_at_read,r?.late_at_read,count);
+  row('Oldest in read → app','Median',s?.oldest_at_read_ms,r?.oldest_at_read_ms);
+  row('Latest in read → app','Median',s?.latest_at_read_ms,r?.latest_at_read_ms);
+  row('Sender group size (samples)',sim?'Plan':'Reported',s?.push_samples,r?.push_samples,count);
+  row('Typical read (samples)','Median',s?.read_size,r?.read_size,count);
+  row('Limit per read (samples)','Setting',s?.pull_max_samples,r?.pull_max_samples,count);
+  row('Wait for more data','Setting',s&&c.processing.pull_timeout_ms,r&&retry?.processing.pull_timeout_ms);
   row('Samples per update step','Plan',s?.step_samples,r?.step_samples,count);
   row('Extra update steps in one read','For reference',s?.steps_in_same_read,r?.steps_in_same_read,count);
   row('Processing per update','Simulated '+ms(c.processing.delay_ms),s?.processing_ms,r?.processing_ms);
@@ -159,13 +164,14 @@ function showMeasures(s,r,c,retry){
   const box=$('#measurements');
   box.innerHTML='<div class="scroll"><table><thead><tr><th>Measurement</th><th>Target</th><th>Baseline</th><th>Retry</th><th>Change</th></tr></thead><tbody></tbody></table></div>';
   box.querySelector('tbody').append(...lines);
+  box.prepend(text('p','One read is what LSL gives the app at once. It may split or combine sends. Oldest and latest refer to recording order within that read.'));
   if(!sim&&(s&&!s.timed||r&&!r.timed))box.prepend(text('p','Send to app is unavailable without a send time stamp. Recording to app includes device buffering. Network time alone is unknown.'));
   if(retry)box.append(text('p','Change = retry minus first run. A negative time means a shorter delay. Each run captured new data.'));
   if(s?.skipped||r?.skipped)box.append(text('p','A single read can cross two update steps. The latest-window worker uses only the newest window. Skipping a calculation does not prove that samples were lost.'));
-  if(L.check_delays!==false&&L.freshness)box.append(text('p','Both early and late times count. Read checks use the final sample of each group. All completed results are checked separately.'));
+  if(L.check_delays!==false&&L.freshness)box.append(text('p','Both early and late times count. Read checks use the most recent measurement in each read. All completed results are checked separately.'));
   box.append(text('p','The p95 is the 95th percentile. Peak is the largest observation. App to feedback measures waiting and work on the receiver clock, even when device time stamps are unreliable.'));
   const notes=$('#notes');
-  notes.replaceChildren(text('p',`First run used a maximum read wait of ${ms(c.processing.pull_timeout_ms)} and ${c.processing.pull_max_samples||'an automatic limit on'} samples per read. ${sim?'Sender grouped '+(s?.push_samples||'an automatic number of')+' samples per push.':'Device settings are controlled by the external sender.'}`));
+  notes.replaceChildren(text('p','The receiver takes up to the limit per read. A wait of 0 ms takes available samples immediately. Extra samples stay in LSL for later reads.'));
   if(retry)notes.append(text('p','Retry methods · '+retry.methods.join(' · ')));
   if(!sim&&r)notes.append(text('p','LSL clock correction applied once per sample. '+
     (r.reconnect?'Reconnection enabled. ':'Reconnection disabled. ')+
@@ -173,8 +179,7 @@ function showMeasures(s,r,c,retry){
   for(const [title,v,k] of [['Baseline',s,c],['Retry',r,retry]]){
     if(!v)continue;
     notes.append(text('p',title+' · '+[
-      ['Time to fill and send',ms(v.sender_wait_ms)],['Local delivery before added delay',ms(v.native_ms)],
-      ['Last sample to app',ms(v.newest_age_ms)],['Longest silence',ms(v.max_silence_ms)],
+      ['Recording to send · p95',ms(v.sender_wait_ms)],['Local delivery before added delay',ms(v.native_ms)],
       ['First threshold crossing',v.first_violation_s!=null?fmt(v.first_violation_s)+' s':'—'],
       ['Jitter',ms(v.jitter_ms)],['Slowest calculation result',ms(v.result_max_ms)],
       ['Queue drain after recording',ms(k.drain_ms)],['Largest sampled LSL queue',v.buffer_peak!=null?v.buffer_peak+' samples':'—'],
