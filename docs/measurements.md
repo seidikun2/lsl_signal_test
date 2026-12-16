@@ -1,39 +1,32 @@
-# Sending, reading and processing
+# Choosing your timing
 
-**One sample** contains all channels at one instant. At 500 Hz, samples are 2 ms apart.
+**Update every** sets the interval between results. At 50 ms you request 20 results a second. **Processing time** simulates one calculation on one signal. All signals share one processing loop.
 
-| With 25 samples sent together | Recorded | Wait for the group | Earliest feedback with 5 ms of work |
-|---|---:|---:|---:|
-| Oldest sample (#1) | 0 ms | 48 ms | 53 ms after recording |
-| Latest sample (#25) | 48 ms | 0 ms | 5 ms after recording |
+## Tolerances
 
-There are 24 intervals between these samples. Groups leave every 50 ms. Delivery and the next calculation can add time.
+Choose limits your application can tolerate. Raising a limit changes the verdict only.
 
-## Window, sender and receiver settings
-
-| Control | Effect |
+| Limit | What to allow |
 |---|---|
-| Sender group size | Auto aims for a send every 4 ms in simulation, giving 2 samples at 500 Hz and 4 at 1,000 Hz. Enter 1 to send individually. Live devices control their own sends. |
-| Limit per read | Leave blank for Auto. If 25 samples are ready and the limit is 10, LSL returns 10 and keeps 15 for later. |
-| Wait for more data | Keep 0 ms for immediate reads. A positive value lets LSL wait until the limit is reached or time runs out. |
-| Window | How much history one calculation uses. At 500 Hz a second holds 500 samples, regardless of group size. |
-
-**Live LSL → Measure for 3 s** shows typical reads before processing. One read may split or combine sends. Recording-to-app estimates use device timestamps adjusted to the receiver clock. Isolating send-to-app time requires a separate send timestamp.
+| Gap between deliveries | How long each signal can go without new data. A 200 ms gap spans four 50 ms updates. |
+| Recording to app | Time from the last measurement in each delivery until the app receives it. This includes device buffering. |
+| Recording to feedback | Time from the end of the signal window to the result. A 70 ms result meets a 500 ms limit but misses a 50 ms cycle. |
+| Signal alignment | The acceptable time difference for the same event across devices. |
 
 ## When does a delay fail?
 
-The default flags gaps over 50 ms, delivery over 250 ms and feedback over 500 ms. A window is timed from its most recent sample. The requested update interval is rounded to whole samples at each rate. A gap starts counting against tolerance once it exceeds 50 ms. A good observation ends a sequence.
+By default, 3 seconds in a row or over 5% late (at least three observations) fails a check. A good observation ends the sequence. A delay still in progress at the end needs review. **More tolerances → Continuous delay** accepts 0 for immediate failure.
 
-- **Brief** · Counted and shown. Recording continues.
-- **Failed** · One sequence lasts 3 s, or more than 5% of observations are late (at least three). This frequency rule is a Bench default. Each signal, check and repeat is independent.
-- **Review** · The test ends before recovery is confirmed.
+A missed calculation means a scheduled result was never computed. The signal may still be intact. Drift, lost data and alignment are checked separately.
 
-Set **Continuous delay limit** to 0 for immediate failure. Older profiles without this setting keep their original rules. Lost data, clock drift and alignment are checked separately.
+## Estimating processing time
 
-## Choosing a loop
+For a 50 ms update and a 500 ms feedback limit, the tighter interval is 50 ms. If up to 8 ms passed before processing, aim below 42 ms. The estimate also accounts for sharing one processing loop across signals. Verify it by testing a range.
 
-Every 50 ms means 20 updates/s. A result in 70 ms meets a 500 ms deadline but misses one cycle. The report counts skipped updates as misses. It shows the worst coverage and the 95th percentile of each time separately.
+## Sending data
 
-A retry records again at the same limits. For a passing window test with at least 20 outputs per signal and no skips, the suggested feedback limit rounds the observed peak up to a whole millisecond. Confirm it in a longer run. Your application sets the acceptable delay.
+One sample contains all channels at one instant. At 1,000 Hz the simulator sends four samples together about every 4 ms. The first waits 3 ms. The one-second processing window still uses 1,000 samples.
 
-[How pylsl reads data](https://github.com/labstreaminglayer/pylsl/blob/main/src/pylsl/inlet.py#L339-L369)
+**Advanced settings → LSL delivery** controls grouping and receiver waits. Keep automatic sizes and zero wait unless testing a specific device. [How LSL reads data](https://github.com/labstreaminglayer/pylsl/blob/main/src/pylsl/inlet.py#L339-L369)
+
+**Live LSL → Measure for 3 s** estimates typical delivery times using device timestamps. Measuring from the instant of sending requires a separate send timestamp.

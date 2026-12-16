@@ -1,34 +1,28 @@
 <div style="font:14px/1.5 system-ui,sans-serif;color:#35415d">
-<p><b>One sample</b> records all channels at one instant. At 500 Hz the sensor records one every 2 ms.</p>
-<svg viewBox="0 0 480 193" role="img" aria-label="At 500 Hz, groups of 25 samples start every 50 ms. The oldest sample waits 48 ms for the other 24. With 5 ms processing, feedback takes at least 53 ms from the oldest and 5 ms from the latest." style="width:100%;height:auto;max-width:620px;display:block;margin:auto">
- <rect width="480" height="193" rx="14" fill="#f6f7fc"/>
- <g font-size="13" fill="#293558" text-anchor="middle">
-  <text x="240" y="23" font-weight="600">500 Hz · 25 samples per send · 5 ms of processing</text>
-  <text x="56" y="56">Oldest · #1</text><text x="350" text-anchor="end" y="56">Latest · #25</text><text x="392" text-anchor="start" y="56">Feedback</text>
-  <path d="M56 72H356" stroke-width="12" stroke-dasharray="2.1 10.4" stroke="#6445ce"/>
-  <path d="M356 72H387.25" stroke-width="3" stroke="#12a58b"/>
-  <path d="M56 66v12m300-12v12m31.25-12v12" stroke="#234" stroke-width="2"/>
-  <text x="56" y="99">0 ms</text><text x="350" text-anchor="end" y="99">48 ms</text><text x="392" text-anchor="start" y="99">≥ 53 ms</text>
-  <rect x="22" y="113" width="214" height="58" rx="8" fill="#e4e6ff"/>
-  <rect x="244" y="113" width="214" height="58" rx="8" fill="#d5f3ed"/>
-  <text x="129" y="135">From sample #1</text><text x="351" y="135">From sample #25</text>
-  <text x="129" y="157" font-weight="650">48 + 5 = 53 ms or more</text><text x="351" y="157" font-weight="650">5 ms or more</text>
+<p><b>Update every</b> sets how often you need a result. At 50 ms, the app requests 20 results a second. Each calculation uses the last second of signal by default.</p>
+<svg viewBox="0 0 480 156" role="img" aria-label="Example. Recording to app takes 8 ms. Waiting takes 4 ms and processing takes 10 ms. Feedback is ready after 22 ms." style="width:100%;height:auto;max-width:620px;display:block;margin:auto">
+ <rect width="480" height="156" rx="14" fill="#f6f7fc"/>
+ <g font-size="13" fill="#293558" text-anchor="middle" font-weight="600">
+  <text x="54" y="24">Recorded</text><text x="186" y="24">At app</text><text x="262" y="24">Start</text><text x="425" y="24">Result</text>
+  <path d="M54 46H186" stroke="#6445ce" stroke-width="12"/><path d="M186 46H262" stroke="#bf761e" stroke-width="12"/><path d="M262 46H425" stroke="#0a947e" stroke-width="12"/>
+  <path d="M54 34v24m132-24v24m76-24v24m163-24v24" stroke="#234" stroke-width="2"/>
+  <text x="120" y="77">Delivery</text><text x="224" y="77">Wait</text><text x="344" y="77">Processing</text>
+  <text x="120" y="95">8 ms</text><text x="224" y="95">4 ms</text><text x="344" y="95">10 ms</text>
+  <path d="M54 106v7h371v-7" fill="none" stroke="#617192" stroke-width="1.5"/>
+  <text x="240" y="137">Recording to feedback = 22 ms</text>
  </g>
 </svg>
-<p>All 25 travel together. The oldest waits for the other 24, adding 48 ms. The latest can leave immediately. Delivery can add time to both.</p>
-<p><b>Processing time</b> · Enter the work your app does per signal per update.</p>
-<p><b>Flag pauses over</b> · Set the longest pause your app allows per signal. At 20 updates/s, 50 ms is one update and 200 ms is four. A larger limit only changes the alert.</p>
-<details><summary>When does a delay cause a failure?</summary>
-<p><b>One late read</b> · When the latest sample is over 250 ms old, the default test marks that read. A new on-time read ends the episode. Feedback has its own 500 ms limit, measured from the end of the signal window.</p>
-<p><b>Repeated delays</b> · Each signal and check is scored separately. A continuous 3 s problem fails. So does more than 5% late, allowing at least two exceptions. An unresolved delay at the end needs review. Set the continuous limit to 0 for immediate failure.</p>
-<p><b>One loop</b> · An update every 50 ms asks for 20 results per second. A 70 ms result can meet a 500 ms deadline but still take more than one loop. Skipped updates count as misses.</p>
-<p><b>Retry</b> · A second recording tests receiver changes under the same limits. Lost samples, drift and alignment still have separate checks.</p>
+<p><b>Processing time</b> simulates one calculation on one signal. Example above · a 50 ms cycle leaves 38 ms for processing after delivery and waiting. One processing loop handles all signals.</p>
+<p><b>Tolerances</b> are your app’s limits. A 70 ms result fits a 500 ms feedback limit but misses a 50 ms cycle. Raising the limit changes the verdict only.</p>
+<p><b>Gap between deliveries</b> is the time without new data on one signal. A 200 ms gap spans four 50 ms cycles. Choose the longest pause your app can tolerate.</p>
+<details><summary>What happens when a limit is exceeded?</summary>
+<p>By default, the last sample of each delivery has 250 ms to reach the app. Results have 500 ms from the end of the window. A delay fails after 3 seconds in a row or over 5% late (at least three). A good observation ends the sequence. A test ending during a delay needs review.</p>
+<p><b>Original settings</b> is the first recording. <b>After changes</b> is a new recording with receiver changes and the same tolerances. Missed calculations are scheduled results the app never computed. The samples may still have arrived.</p>
 </details>
-<details><summary>Why does the sample count change?</summary>
-<p><b>Sender</b> · The simulator aims to send every 4 ms. That gives 2 samples at 500 Hz and 4 at 1,000 Hz. Set a fixed group size to compare rates. Live devices choose their own groups.</p>
-<p><b>Receiver</b> · One read is everything LSL returns in one call. It may split or combine sends. If 25 samples are ready and the limit is 10, the other 15 stay for later reads. A wait of 0 takes available data immediately.</p>
-<p><b>Calculation</b> · A window is the history used for one result. At 500 Hz, a one-second window uses 500 samples even if the device sends two at a time.</p>
-<p><b>Live LSL</b> · Measure for 3 s to see typical reads before processing. Estimates use device timestamps adjusted to the receiver clock. The preview saves no data.</p>
+<details><summary>How are measurements sent?</summary>
+<p>One sample holds all channels at one instant. The simulator sends about every 4 ms when the rate permits. At 1,000 Hz it sends four samples together. They are recorded at 0, 1, 2 and 3 ms, so the first waits 3 ms. At 500 Hz it sends two together.</p>
+<p>The app can receive several sends at once. The processing window is independent. A one-second window at 1,000 Hz uses 1,000 samples.</p>
+<p>Live devices control their own sends. Use <b>Measure for 3 s</b> to estimate the typical delay from device timestamps.</p>
 </details>
 <details><summary>How the times are measured</summary>
 <p>A gap is the time between reads that returned data. We also check the wait at the start and end.</p>
@@ -43,6 +37,6 @@
 </svg>
 <p><b>Drift</b> · Error that builds up when a device samples too fast or slowly. A rate error of 1,000 parts per million (ppm) adds about 1 ms every second.</p>
 <p><b>Synchronization</b> · How closely devices time the same event. Use shared pulses for live signals.</p>
-<p><b>Jitter</b> · Uneven time between samples. A skipped update is a missed calculation. The samples may still have arrived.</p>
+<p><b>Jitter</b> · Uneven time between samples.</p>
 <p><b>p95</b> · Sort delays from shortest to longest. The value at the 95% mark can hide occasional slow results. The peak is the largest delay.</p>
 </details></div>

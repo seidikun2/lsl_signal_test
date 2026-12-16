@@ -4,7 +4,7 @@ from collections import defaultdict
 
 
 AXES = ("channels", "rate", "processing")
-UNITS = (" ch", " Hz", " ms of work")
+UNITS = (" ch", " Hz", " ms processing")
 
 
 def coordinates(p):
@@ -53,7 +53,7 @@ def describe(line):
             continue
         b = line[key]
         lo, hi, unit = b["last"], b["first"], line["unit"]
-        phase = "Including retries, " if key == "final" else ""
+        phase = "After changes, " if key == "final" else ""
         if hi is None:
             message = (f"all measured settings passed through {lo:g}{unit}." if lo is not None
                        else "no complete results.")

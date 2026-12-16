@@ -1,7 +1,6 @@
 'use strict';
 let measuring=false, preview=null;
 const msText=n=>number(+n.toFixed(3))+' ms';
-const sizeText=n=>number(n)+(n===1?' sample':' samples');
 const previewInput=sender=>({sender,pull_max_samples:cfg.processing.pull_max_samples,
   pull_timeout_ms:cfg.processing.pull_timeout_ms});
 
@@ -24,93 +23,60 @@ async function measureLive(){
   }
 }
 
-// Each row starts when that reading was taken. Keep delays on a common scale.
-function timingBars(early,late,work,baseLabel,measured=false){
-  const total=Math.max(.001,early+work.at(-1));
-  const width=n=>(100*n/total).toFixed(3)+'%';
-  const row=(name,delay)=>{
-    const value=work.length>1?number(+(delay+work[0]).toFixed(3))+'–'+msText(delay+work.at(-1)):msText(delay+work[0]);
-    return `<div class="timeRow"><span>${name}</span><div class="track"><i style="width:${width(delay)}"></i><b style="width:${width(work.at(-1))}"></b></div><strong>${measured||work.length>1?'':'≥ '}${value}</strong></div>`;
-  };
-  return (early===late?row('Each sample',early):row('Oldest sample',early)+row('Latest sample',late))+
-    `<div class="timeKey"><span>${baseLabel}</span>${work.at(-1)?'<span>Processing</span>':''}</div>`;
-}
-
-function measuredTiming(v,hz){
-  const head=`<strong>Typical read · ${sizeText(v.read_size)} every ${msText(v.typical_gap_ms)}</strong>`;
-  const source=v.push_samples?`Sender reported ${sizeText(v.push_samples)} per send.`:
-    'One read can split or combine sends.';
-  if(v.oldest_at_read_ms==null){
-    return head+`<p>Unreliable timestamps. At ${number(hz)} Hz these samples span about ${msText((v.read_size-1)*1000/hz)}. Delivery time is unknown.</p><small>${source}</small>`;
-  }
-  return head+timingBars(v.oldest_at_read_ms,v.latest_at_read_ms,[0],'Recording to app · estimated from timestamps',true)+
-    `<small>${source} Medians from ${v.read_count} reads, before processing.</small>`;
-}
-
-function estimateTiming(times,method){
-  const sources=stress()?cfg.sweep.rates.map(rate=>({name:'',rate,ppm:cfg.sweep.ppm})):senders();
-  const p=cfg.processing, cap=p.pull_max_samples, timeout=p.pull_timeout_ms;
-  $('#readMode').textContent=(cap?sizeText(cap)+' max':'Auto')+' · '+(timeout?msText(timeout)+' wait':'Immediate');
-  $('#readExample').textContent=timeout?
-    `Each read can wait up to ${msText(timeout)} for ${cap?sizeText(cap):'the automatic limit'}. Other signals may wait too.`:
-    `If 25 samples are ready, the app takes ${cap?Math.min(25,cap):'up to 25'} immediately. A read may return fewer samples than its limit.`;
-  $('#budget').hidden=!sources.length;
-  if(!sources.length){preview=null;return}
+function livePreview(sources){
   const picker=$('#exampleSignal'), previous=picker.value;
-  const names=sources.map(s=>(s.name?s.name+' · ':'')+number(s.rate)+' Hz');
+  const names=sources.map(s=>s.name+' · '+number(s.rate)+' Hz');
   if(JSON.stringify(names)!==picker.dataset.names){
     picker.replaceChildren(...names.map(name=>new Option(name,name)));
     picker.dataset.names=JSON.stringify(names);
     if(names.includes(previous))picker.value=previous;
   }
-  const s=sources[picker.selectedIndex], live=!simulated(), calc=method!=='read';
-  const hz=s.rate*(live?1:1+(s.ppm||0)/1e6);
-  const channels=stress()?(cfg.sweep.channels.length===1?cfg.sweep.channels[0]:0):s.channels;
-  const channel=channels===1?'one channel':channels?`all ${channels} channels`:'all channels';
-  $('#sampleRate').textContent=`One sample every ${msText(1000/hz)} covers ${channel}.`;
-  $('#liveTools').hidden=!live;
-  if(!live||preview?.key!==JSON.stringify(previewInput(s)))preview=null;
-  $('#preview').textContent=preview?'Measure again · 3 s':'Measure for 3 s';
+  if(preview?.key!==JSON.stringify(previewInput(sources[picker.selectedIndex])))preview=null;
+  const v=preview?.data;
+  $('#preview').textContent=v?'Measure again · 3 s':'Measure for 3 s';
+  $('#sampleRate').textContent=v?
+    'Typical delivery gap '+msText(v.typical_gap_ms)+' · Recording to app '+
+      (v.latest_at_read_ms==null?'unknown (check device timestamps)':msText(v.latest_at_read_ms)+' (estimated median)'):
+    'Check delivery before running the test. No data saved.';
+}
 
-  // Mirror round(0.004 * rate) in transmission.push_size, including ties to even.
-  const auto=hz*.004, rounded=auto%2===.5?Math.floor(auto):Math.round(auto);
-  const group=preview?preview.data.push_samples:cfg.push_samples||(live?0:Math.max(1,rounded));
-  const link=live?0:cfg.simulation.link_ms;
-  const wait=group?1000*(group-1)/hz:0, cadence=1000*group/hz;
-  const firstWindow=method==='window'?(p.window_samples||Math.max(1,Math.round(p.window_ms*s.rate/1000))):calc?p.block_samples:1;
-  const tick=v=>method==='window'&&p.window_ms?Math.max(1,Math.round(p.step_ms*v.rate/1000)):p.block_samples;
-  const step=tick(s)*1000/hz, pause=Number($('#pause').value);
-  const startup=((group?Math.ceil(firstWindow/group)*group:firstWindow)-1)*1000/hz+link+times[0];
-  const info=[];
-  if(calc&&!preview)info.push('Update every '+msText(step));
-  if(calc&&!preview&&firstWindow>1)info.push('First result ≥ '+msText(startup)+' from start');
-  const notices=[];
-  let content='';
-  if(preview){
-    $('#budgetLabel').textContent='Measured at the receiver';
-    content=measuredTiming(preview.data,hz);
-    if(preview.data.typical_gap_ms>pause)notices.push('Even the typical gap exceeds the alert limit.');
-  }else if(!group){
-    $('#budgetLabel').textContent='Live timing';
-    content='<strong>How much arrives together?</strong><p>One read is what LSL gives the app at once. Measure this signal to estimate delivery time.</p>';
-  }else{
-    $('#budgetLabel').textContent=calc?'Minimum feedback delay':'Minimum wait before arrival';
-    const mode=live?'Assumed':cfg.push_samples?'Fixed':'Auto · aims for one send every 4 ms';
-    const grouping=group>1?`${msText(wait)} waiting for ${sizeText(group-1)}`:'No grouping delay';
-    const base=link?`${grouping} + ${msText(link)} added delay`:grouping;
-    content=`<strong>${sizeText(group)} per send</strong> <small>${mode}</small>`+
-      timingBars(wait+link,link,times,base)+
-      (calc?'<small>Delivery and waiting for the next update can add time.</small>':'<small>Delivery and waiting at the app can add time.</small>');
-    info.unshift('Send every '+msText(cadence));
-    if(cadence>pause+1e-8)notices.push(`Sending every ${msText(cadence)} exceeds the ${msText(pause)} limit.`);
-    else if(Math.abs(cadence-pause)<1e-8)notices.push('No margin for variation between sends.');
-    if(group>tick(s)&&method==='window')notices.push('One send spans several updates. Try smaller groups.');
-  }
-  const load=(stress()?[s]:sources).reduce((sum,v)=>sum+times.at(-1)*v.rate/(1000*tick(v)),0);
-  if(!preview&&calc&&load>=1-1e-9)notices.push(`Processing needs ${number(Math.round(100*load))}% of one worker at the highest load.`);
-  if(!preview&&calc&&cfg.limits.check_delays&&times.at(-1)+link>cfg.limits.result_ms)notices.push('Processing and added delay alone exceed the feedback limit.');
-
-  $('#delivery').innerHTML=content+(info.length?`<p class="schedule">${info.join(' · ')}</p>`:'');
-  $('#cadence').hidden=!notices.length;
-  $('#cadence').textContent=notices.join(' ');
+// A stress test runs one source at a time. Synchronization shares one processing loop.
+function estimateTiming(times,method){
+  const sources=stress()?cfg.sweep.rates.map(rate=>({rate,ppm:cfg.sweep.ppm})):senders();
+  const p=cfg.processing, cap=p.pull_max_samples, timeout=p.pull_timeout_ms;
+  $('#readMode').textContent=timeout?msText(timeout)+' receiver wait':cap?'Custom receiver limit':'';
+  $('#readExample').textContent=timeout?
+    'LSL waits up to '+msText(timeout)+' for more samples. This can delay other signals.':
+    'If 25 samples are ready, the app takes '+(cap?Math.min(25,cap):'up to 25')+' immediately.';
+  $('#budget').hidden=!sources.length;
+  if(!sources.length){preview=null;return}
+  $('#liveTools').hidden=simulated();
+  if(!simulated())livePreview(sources);
+  const notices=new Set(), calc=method!=='read';
+  const jobs=sources.map(s=>{
+    const hz=s.rate*(simulated()?1+(s.ppm||0)/1e6:1);
+    const step=p.window_ms?Math.max(1,Math.round(p.step_ms*s.rate/1000)):p.block_samples;
+    const gap=cfg.limits.max_gap_ms??Math.max(250,4000/s.rate);
+    if(simulated()){
+      // Match transmission.push_size (ties to even when rounding to 4 ms).
+      const auto=.004*hz, group=cfg.push_samples||Math.max(1,auto%2===.5?Math.floor(auto):Math.round(auto));
+      if(group*1000/hz>gap+1e-8)notices.add('The simulator already sends less often than the gap limit allows.');
+      if(group>step&&method==='window')notices.add('One delivery can cover several updates. Try sending smaller groups.');
+    }else if(preview?.data.typical_gap_ms>gap)notices.add('The measured gap exceeds the limit.');
+    return hz/step;
+  });
+  const slowest=times.at(-1), link=simulated()?cfg.simulation.link_ms:0;
+  const load=slowest*(stress()?Math.max(...jobs):jobs.reduce((a,b)=>a+b,0))/1000;
+  const percent=number(+(100*load).toFixed(1))+'%';
+  if(calc&&load>=1-1e-9)notices.add('Processing alone fills the available time. Try less work or update less often.');
+  if(calc&&cfg.limits.check_delays&&slowest+link>cfg.limits.result_ms)notices.add('The feedback limit is already too short before delivery.');
+  const atMax=times.length>1||stress()&&sources.length>1;
+  const minimum=msText(slowest+link);
+  const signals=stress()||sources.length===1?'one signal':sources.length+' signals';
+  $('#delivery').innerHTML=calc?`<div class="inline"><strong>Share of time spent processing</strong><b>${percent}</b></div>
+    <div class="track"><i class="${load>=1?'full':''}" style="width:${Math.min(100,load*100)}%"></i></div>
+    <small>${atMax?'Heaviest setting':'Estimate'} · ${msText(slowest)} per calculation for ${signals}. Feedback needs at least ${minimum} plus delivery and waiting.</small>`:
+    '<small>Receive only · no calculations or feedback.</small>';
+  $('#cadence').hidden=!notices.size;
+  $('#cadence').textContent=[...notices].join(' ');
 }

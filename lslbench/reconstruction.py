@@ -40,6 +40,35 @@ def worst(cases, metric):
     return max((v for v in values if v is not None), default=None)
 
 
+def processing_limit(cases, cfg):
+    """Estimate equal work per signal, using the tightest complete run.
+
+    One worker handles every signal. Its aggregate service rate bounds throughput.
+    Meeting both the update interval and result deadline also requires time for
+    the observed delay before computation, including any earlier jobs in the queue.
+    """
+    limits = cfg["limits"]
+    if len(cases) != cfg["repeats"]:
+        return None
+    bounds = []
+    for case in cases:
+        rows = case["streams"]
+        if (case.get("cleanup") != "clean" or not rows or len(rows) != len(case.get("requested", rows)) or any(
+                not s.get("loop_ms") or s.get("max_before_work_ms") is None or s["max_before_work_ms"] < 0
+                or s.get("unfinished") or s.get("rejected") or s.get("update_pending")
+                or s.get("missing") or s.get("gaps") or s.get("mismatches") for s in rows)):
+            return None
+        capacity = 1 / sum(1 / s["loop_ms"] for s in rows)
+        bounds.append(dict(ms=capacity, reason="worker"))
+        for s in rows:
+            budget = s["loop_ms"]
+            if limits.get("check_delays", True):
+                budget = min(budget, limits["result_ms"])
+            spent = s["max_before_work_ms"]
+            bounds.append(dict(ms=max(0., budget - spent), reason="delay", budget=budget, spent=spent))
+    return min(bounds, key=lambda x: x["ms"])
+
+
 def evidence(cases, strict):
     """Worst measured repeat per column. Counts cover every repeat."""
     suffix = "_max_ms" if strict else "_ms"
@@ -85,13 +114,13 @@ def evidence(cases, strict):
 # Each message distinguishes a measured symptom from a suggested next step.
 FINDINGS = {
     "Within limits": ("All checks passed", "Keep these settings."),
-    "Consumer delay": ("Result arrived late", "Reduce work per update or process fewer channels."),
+    "Consumer delay": ("Feedback arrived late", "Reduce processing or use fewer channels if allowed."),
     "Long pause": ("No new data for too long", "Try smaller groups at the sender. Check for pauses in the receiver."),
-    "Missed updates": ("Updates were skipped", "Try smaller sends or allow more time between updates."),
+    "Missed updates": ("Scheduled calculations did not run", "Allow more time between updates or send smaller groups."),
     "Source drift": ("Sampling clock drifted", "Check the device clock. Resample a copy if necessary."),
     "Stream skew": ("Signals did not line up", "Record a shared trigger on both devices."),
     "Stamp jitter": ("Time stamps varied", "Compare the original and smoothed times."),
-    "Blocking read": ("Reader waited too long", "Read the available data immediately."),
+    "Blocking read": ("The app waited for more data", "Read available data immediately."),
     "Link delay": ("Added delay exceeded the limit", "Check the delay with a wired connection."),
     "Late delivery": ("Data arrived late", "Try smaller groups and compare wired and wireless delivery."),
     "Discontinuity": ("Gap in the signal", "Mark the gap. Resume analysis with a complete window."),
@@ -215,6 +244,7 @@ def qualify(data, cfg, jobs, *, recorded=None):
         points.append(dict(label=label, work_ms=specs[0]["work_ms"], channels=[s["channels"] for s in specs],
                            rates=[s["rate"] for s in specs], rounds=rounds, level=level, cause=cause, advice=advice,
                            remaining=remaining, methods=after[0]["methods"] if after else [],
+                           processing_limit=processing_limit(after or before, cfg),
                            before=evidence(before, cfg["strict_timing"]),
                            after=evidence(after, cfg["strict_timing"]) if after else None))
     counts = Counter(p["level"] for p in points)

@@ -8,9 +8,11 @@ function fitSheet(){
   sheet.style.zoom=1;
   sheet.style.width='700px';
   // Fit the printable area of A4 with a margin for browser rounding.
-  const scale=Math.min(1,1020/sheet.offsetHeight);
-  sheet.style.width=(700/scale)+'px';
-  sheet.style.zoom=scale;
+  for(let i=0;i<3;i++){
+    const scale=Math.min(1,1020/sheet.offsetHeight,700/sheet.scrollWidth);
+    sheet.style.width=(700/scale)+'px';
+    sheet.style.zoom=scale;
+  }
 }
 window.addEventListener('beforeprint',fitSheet);
 window.addEventListener('afterprint',()=>{

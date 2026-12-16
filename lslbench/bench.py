@@ -174,9 +174,9 @@ def execute(cfg, directory: Path, cancel, update):
         policy = policy or processing(i)
         number = i + 1
         position = len(jobs) + len(data["retests"]) + 1 if retry else number
-        phase = "Reconstruction" if retry else "Baseline"
+        stage = "After changes" if retry else "Original settings"
         def progress(fraction, message):
-            update(position, total, fraction, f"{phase} · {policy['delay_ms']:g} ms of work · {message}")
+            update(position, total, fraction, f"{stage} · {policy['delay_ms']:g} ms processing · {message}")
 
         specs = [dict(s, retry=retry) for s in jobs[i]]
         progress(0, "Opening LSL connections")
@@ -187,7 +187,7 @@ def execute(cfg, directory: Path, cancel, update):
         if retry and any(s.get("reconnect") for s in trial["streams"]):
             methods = [*methods, "StreamInlet(recover=True) for sources with a stable ID"]
         trial.update(number=number, channels=specs[0]["channels"], rate=specs[0]["rate"],
-                     phase=phase.lower(), methods=methods or [], processing=policy,
+                     phase="reconstruction" if retry else "baseline", methods=methods or [], processing=policy,
                      load=sum(s["channels"] * s["rate"] for s in specs),
                      names=[s["name"] for s in specs],
                      requested=[{k: s[k] for k in ("name", "channels", "rate")} for s in specs])

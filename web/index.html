@@ -32,18 +32,18 @@
       <button data-test="sync">
         <svg viewBox="0 0 64 44" aria-hidden="true">
           <path d="M2 12h10l4-9 5 17 5-12 4 4h15l4-7 4 12 4-5h5M2 32h10l4-9 5 17 5-12 4 4h15l4-7 4 12 4-5h5"/>
-        </svg><span>Synchronization<small>Compare simulated signals</small></span>
+        </svg><span>Synchronization<small>Do the simulated signals line up?</small></span>
       </button>
       <button data-test="stress">
         <svg viewBox="0 0 64 44" aria-hidden="true">
           <path d="M5 38h54M11 31v-6m12 6V20m12 11V12m12 19V5" stroke-width="5"/>
-        </svg><span>Stress test<small>Try a range of loads</small></span>
+        </svg><span>Stress test<small>Which settings still work?</small></span>
       </button>
       <button data-test="live">
         <svg viewBox="0 0 64 44" aria-hidden="true">
           <path d="M14 5a25 25 0 0 0 0 34M21 11a16 16 0 0 0 0 22M50 5a25 25 0 0 1 0 34M43 11a16 16 0 0 1 0 22"/>
           <circle cx="32" cy="22" r="5" fill="currentColor"/>
-        </svg><span>Live LSL<small>Connect your own devices</small></span>
+        </svg><span>Live LSL<small>Test your devices on this network</small></span>
       </button>
     </div>
     <div class="layout">
@@ -60,63 +60,54 @@
         </section>
         <section class="card" id="senders"></section>
         <section class="card" id="processing">
-          <div class="cardhead"><h2>Timing</h2><button class="compact" id="how">How to choose</button></div>
+          <div class="cardhead"><h2>Processing</h2><button class="compact" id="how">How to choose</button></div>
           <div class="fields">
             <div class="pair">
-              <label id="workFields"><span id="costName">Processing time (ms)</span><input id="delay" placeholder="1 5 10">
-                <small>Work per signal. Enter 1 5 10 to test three loads.</small>
+              <label id="workFields">Processing time (ms)<input id="delay" placeholder="1 5 10">
+                <small>Per signal. Try 1 5 10 to compare three loads.</small>
               </label>
-              <label>Flag pauses over (ms)<input id="pause" type="number" step="any" min="0.01" max="3600000" required>
-                <small>Time without new data. It adds no delay.</small>
-              </label>
+              <label id="windowFields"><span id="workStep">Update every (ms)</span><input id="block" type="number" step="any"><small id="stepHint"></small></label>
             </div>
             <div id="budget" aria-live="polite">
-              <div class="inline"><strong id="budgetLabel">How the data arrives</strong><select id="exampleSignal" aria-label="Show timing for this signal or rate"></select></div>
-              <p id="sampleRate"></p>
               <div id="delivery"></div>
-              <div class="inline" id="liveTools" hidden>
-                <button id="preview" class="accent compact">Measure for 3 s</button>
-                <small>Selected signal only. Nothing saved.</small>
-              </div>
               <p id="cadence" hidden></p>
+              <div id="liveTools" hidden>
+                <div class="inline"><select id="exampleSignal" aria-label="Choose a device to measure"></select><button id="preview" class="accent compact">Measure for 3 s</button></div>
+                <small id="sampleRate"></small>
+              </div>
             </div>
           </div>
         </section>
         <section class="card extras">
           <details id="advanced">
-            <summary>Window, sender and receiver settings</summary>
+            <summary>Advanced settings</summary>
             <div class="fields">
+              <label class="optional">Test name <span>(optional)</span><input id="label" maxlength="48" placeholder="e.g. Lab Wi-Fi"></label>
               <label>How to process the signal
                 <select id="workMode">
                   <option value="window">Sliding window</option><option value="chunk">Every group in order</option>
                   <option value="read">Receive only</option>
                 </select>
               </label>
-              <div class="pair" id="windowFields">
-                <label id="historyField"><span id="workSize">Window (seconds)</span><input id="windowSize" type="number" min="0.001" step="any"><small>How much signal each calculation uses.</small></label>
-                <label><span id="workStep">Update every (ms)</span><input id="block" type="number" step="any"><small id="stepHint"></small></label>
-              </div>
-              <label id="pushField"><span id="pushLabel">Sender group size (samples)</span>
-                <input id="push" type="number" min="0" max="4096" placeholder="Auto">
-                <small id="pushHelp"></small>
-              </label>
+              <label id="historyField"><span id="workSize">Window (seconds)</span><input id="windowSize" type="number" min="0.001" step="any"><small>How much signal each calculation uses.</small></label>
               <details id="reader">
-                <summary>Receiver settings <small id="readMode"></small></summary>
+                <summary>LSL delivery <small id="readMode"></small></summary>
+                <label id="pushField">Simulated sender · measurements sent together
+                  <input id="push" type="number" min="0" max="4096" placeholder="Automatic">
+                  <small>Leave blank for automatic sending. Use 1 to send each measurement immediately. The processing schedule stays the same.</small>
+                </label>
                 <div class="pair">
-                  <label>Limit per read (samples)<input id="pullSize" type="number" min="0" max="4096" placeholder="Auto">
-                    <small>One read takes up to this many samples from LSL. Leave blank for Auto. The rest stay for the next read.</small>
+                  <label>Take up to (samples)<input id="pullSize" type="number" min="0" max="4096" placeholder="Auto">
+                    <small>Leave blank for automatic sizing. Extra samples stay in LSL.</small>
                   </label>
                   <label>Wait for more data (ms)<input id="timeout" type="number" min="0" max="250" step="any">
-                    <small>Use 0 for immediate reads. A positive value lets LSL wait for the limit or until this time runs out.</small>
+                    <small>0 takes available data immediately.</small>
                   </label>
                 </div>
                 <p id="readExample"></p>
-                <button class="compact" id="instant">Use recommended settings</button>
+                <button class="compact" id="instant">Reset receiver</button>
               </details>
-              <div class="pair">
-                <label id="batchField">Samples per calculation on retry<input id="batch" type="number" min="0"><small>0 keeps the original size.</small></label>
-                <label>CPU limit (% of one core)<input id="cpu" type="number" min="0" step="any"><small>0 disables the processor limit.</small></label>
-              </div>
+              <label id="batchField">Samples per calculation after changes<input id="batch" type="number" min="0"><small>0 keeps the original size.</small></label>
             </div>
           </details>
           <details id="faults">
@@ -136,39 +127,66 @@
           </details>
         </section>
       </div>
-      <aside class="card">
-        <div class="cardhead"><h2>Run settings</h2></div>
-        <div class="fields">
-          <div class="pair">
-            <label>Seconds per run<input id="duration" type="number" step="any" min="1" max="3600"></label>
-            <label>Repeats<input id="repeats" type="number" min="1" max="50"></label>
+      <aside class="panels">
+        <section class="card" id="tolerances" aria-labelledby="toleranceTitle">
+          <div class="cardhead">
+            <h2 id="toleranceTitle">Tolerances <span>(ms)</span></h2>
+            <button class="compact" id="editLimits" aria-controls="criteria" aria-expanded="false">More tolerances</button>
           </div>
-          <label class="check"><input id="retry" type="checkbox">Retry failed settings with fixes</label>
-          <details id="criteria">
-            <summary>Timing and quality <small id="targets"></small></summary>
-            <div class="objectives">
-              <label>Continuous delay limit (ms)<input id="persistence" type="number" min="0" max="60000" step="any" placeholder="Original rule">
-                <small id="policy"></small>
+          <div class="toleranceFields">
+            <label>Gap between deliveries
+              <input id="pause" type="number" step="any" min="0.01" max="3600000" placeholder="Auto">
+              <small>Time without new data</small>
+            </label>
+            <label>Recording to app
+              <input type="number" step="any" min="0" max="1000000" required data-limit="age_ms">
+              <small id="sampleRule">From the last measurement received</small>
+            </label>
+            <label>Recording to feedback
+              <input type="number" step="any" min="0" max="1000000" required data-limit="result_ms">
+              <small>From recording until the result is ready</small>
+            </label>
+            <label>Signal alignment
+              <input type="number" step="any" min="0" max="1000000" required data-limit="sync_ms">
+              <small>Time difference for the same event</small>
+            </label>
+          </div>
+          <small id="policy"></small>
+          <div id="criteria" hidden>
+            <label>Continuous delay (ms)
+              <input id="persistence" type="number" min="0" max="60000" step="any" placeholder="Original rule">
+              <small>Fail after this long in a row. Use 0 to fail immediately.</small>
+            </label>
+            <label class="check"><input type="checkbox" id="extraLimits">Check recording delays</label>
+            <div id="deadlines" class="fields">
+              <label>Measure recording to app for
+                <select id="timingRule"><option value="all">Every sample</option><option value="fresh">Most recent sample in each group</option></select>
               </label>
-              <label class="check"><input type="checkbox" id="extraLimits">Check delivery and feedback</label>
-              <div id="deadlines" class="fields">
-                <p>Choose the maximum time from recording to the app and to a finished result.</p>
-                <div class="pair"><button id="benchPreset">15 / 25 ms</button><button id="freshPreset">250 / 500 ms</button></div>
-                <label>Which samples count?
-                  <select id="timingRule"><option value="all">All samples</option><option value="fresh">Latest sample in each read</option></select>
-                </label>
-                <p id="ruleHint"></p>
-              </div>
-              <div id="limits"></div>
-              <label class="check"><input type="checkbox" id="strict"><span id="strictText"></span></label>
-              <p id="deadlineHelp">Feedback includes delivery, waiting and calculation. A larger limit does not speed them up.</p>
+              <small>One group is everything the app receives at once.</small>
             </div>
-          </details>
-          <label class="optional">Test name <span>(optional)</span><input id="label" maxlength="48" placeholder="e.g. Lab Wi-Fi"></label>
-          <div class="plan"><strong id="summary"></strong><p id="estimate"></p></div>
-          <p id="warning" role="alert" hidden></p>
-          <button class="primary" id="start" disabled><i data-icon="play"></i>Start test</button>
-        </div>
+            <div id="limits">
+              <label>Send to app (ms)<input type="number" step="any" required min="0" max="1000000" data-limit="latency_ms"><small>Requires a send timestamp</small></label>
+              <label>Accumulated drift (ms)<input type="number" step="any" required min="0" max="1000000" data-limit="drift_ms"><small>Time gained or lost during the test</small></label>
+              <label>Rate error (ppm)<input type="number" step="any" required min="0" max="1000000" data-limit="drift_ppm"><small>100 ppm is 0.1 ms per second</small></label>
+              <label>Timestamp error (ms)<input type="number" step="any" required min="0" max="1000000" data-limit="timestamp_ms"><small>For simulated timestamp noise</small></label>
+              <label>CPU use (% of one core)<input id="cpu" type="number" min="0" max="10000" required step="any"><small>0 turns this check off</small></label>
+            </div>
+            <label class="check"><input type="checkbox" id="strict"><span id="strictText"></span></label>
+          </div>
+        </section>
+        <section class="card" id="run">
+          <div class="cardhead"><h2>Run settings</h2></div>
+          <div class="fields">
+            <div class="pair">
+              <label>Seconds per run<input id="duration" type="number" step="any" min="1" max="3600"></label>
+              <label>Repeats<input id="repeats" type="number" min="1" max="50"></label>
+            </div>
+            <label class="check"><input id="retry" type="checkbox">Test corrections after a failure</label>
+            <div class="plan"><strong id="summary"></strong><p id="estimate"></p></div>
+            <p id="warning" role="alert" hidden></p>
+            <button class="primary" id="start" disabled><i data-icon="play"></i>Start test</button>
+          </div>
+        </section>
       </aside>
     </div>
   </div>

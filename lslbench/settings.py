@@ -105,7 +105,7 @@ def validate(config):
     cfg["strict_timing"] = config.get("strict_timing", False)
     if cfg["strict_timing"] and "persistence_ms" in cfg["limits"]:
         cfg["limits"]["persistence_ms"] = 0
-    cfg["push_samples"] = number(config.get("push_samples", 0), "Sender group size (samples)", 0, 4096, integer=True)
+    cfg["push_samples"] = number(config.get("push_samples", 0), "Measurements sent together", 0, 4096, integer=True)
     cfg["sweep"]["ppm"] = number(grid.get("ppm", 0), "Sweep drift (ppm)", -50000, 50000)
     cfg["limits"]["result_ms"] = number(limits.get("result_ms", 25), "Result age limit (ms)", 0, 1e6)
     recovery = config.get("recovery", {})
@@ -115,7 +115,7 @@ def validate(config):
     if not isinstance(faults, dict):
         raise ValueError("Check simulation settings.")
     cfg["recovery"] = dict(enabled=recovery.get("enabled", False),
-                           batch_samples=number(recovery.get("batch_samples", 0), "Retry block", 0, 4096, integer=True),
+                           batch_samples=number(recovery.get("batch_samples", 0), "Samples per calculation after changes", 0, 4096, integer=True),
                            cpu_percent=number(recovery.get("cpu_percent", 0), "CPU budget", 0, 10000))
     cfg["limits"]["timestamp_ms"] = number(limits.get("timestamp_ms", .2), "Timestamp error (ms)", 0, 1e6)
     cfg["simulation"] = dict(

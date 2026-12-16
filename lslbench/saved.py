@@ -55,8 +55,8 @@ def from_csv(directory):
                     raise ValueError(error)
                 fields = ("max_silence_ms longest_gap_ms typical_gap_ms pauses_over processing_ms count skipped missing rejected mismatches unfinished gaps buffer_peak drift_ppm read_size step_samples "
                           "peak_drift_ms queue_ms native_ms age_ms age_max_ms age_checked_ms newest_age_ms "
-                          "newest_max_ms latency_ms latency_max_ms result_ms result_max_ms result_checked_ms "
-                          "timestamp_ms timestamp_max_ms updates loop_ms loop_met loop_due loop_arrival_ms").split()
+                          "newest_max_ms latency_ms latency_max_ms latency_checked_ms result_ms result_max_ms result_checked_ms "
+                          "timestamp_ms timestamp_max_ms updates loop_ms loop_met loop_due loop_arrival_ms max_before_work_ms").split()
                 s = {k: _number(row.get(k)) for k in fields}
                 if row.get("timing_json"):
                     timing = json.loads(row["timing_json"])
@@ -69,7 +69,8 @@ def from_csv(directory):
                                 for k in ("episodes", "late", "total", "longest_ms"))):
                             raise ValueError(error)
                     s["timing"] = timing
-                c["streams"].append(dict(s, issues=row["issues"].split(" | "), smooth=row["smooth"] == "True",
+                c["streams"].append(dict(s, update_pending=row.get("update_pending") == "True",
+                                         issues=row["issues"].split(" | "), smooth=row["smooth"] == "True",
                                          reconnect=row["reconnect"] == "True"))
         for n, specs in enumerate(jobs, 1):
             first = records["baseline", n]

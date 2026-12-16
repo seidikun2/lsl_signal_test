@@ -57,7 +57,7 @@ def write_csv(directory, data):
                "gaps", "repeats", "regressions", "steps_in_same_read", "cleanup",
                "silence_limit_ms", "typical_gap_ms", "longest_gap_ms", "pauses_over",
                "oldest_at_read_ms", "latest_at_read_ms", "loop_ms", "loop_met", "loop_due",
-               "loop_arrival_ms", "persistence_ms", "timing_json"]
+               "loop_arrival_ms", "max_before_work_ms", "persistence_ms", "timing_json"]
     columns.extend("delta_" + key for key in compared)
     with (directory / "metrics.csv").open("w", newline="", encoding="utf-8-sig") as file:
         csvout = csv.writer(file)

@@ -9,7 +9,8 @@ import pytest
 from lslbench import bench
 from lslbench.analysis import analyze
 from lslbench.settings import read_config, validate
-from lslbench.summary import load_run
+from lslbench.summary import load_run, sheet
+from lslbench.reconstruction import processing_limit
 from lslbench.timing import episodes
 
 
@@ -127,7 +128,11 @@ def test_persistent_baseline_and_one_late_retry_are_compared_at_identical_limits
     assert point["after"]["result"] == pytest.approx(30)
     html = (tmp_path / "summary.html").read_text()
     assert "Brief · within tolerance" in html and "Continuous delay" in html
-    assert "Feedback within one update" in html and "Try <b>30 ms" in html
+    assert "Feedback within one update" in html and "Slowest feedback 30 ms" in html
+    assert "Aim for processing below 18 ms" in html and "Tested at 6 ms" in html
+    assert all(term in html for term in ("Tolerances", "Original settings", "After changes", "Allowed limit"))
+    assert not any(term in html for term in ("Latest in read", "Baseline", "Retry", "Skipped updates", "Target"))
+    assert sheet([d, d]).count("Recording to feedback 20 ms") == 2
     with (tmp_path / "metrics.csv").open(encoding="utf-8-sig") as file:
         first, retry = csv.DictReader(file)
     assert json.loads(first["timing_json"])["result"]["episodes"] == 1
@@ -138,3 +143,31 @@ def test_persistent_baseline_and_one_late_retry_are_compared_at_identical_limits
         (folder / name).write_bytes((tmp_path / name).read_bytes())
     restored, = load_run(folder)["operating_points"]
     assert restored["level"] == "recovered" and restored["after"]["loop"] == point["after"]["loop"]
+    assert restored["processing_limit"] == point["processing_limit"]
+
+def test_estimated_processing_time_accounts_for_waiting_deadlines_and_shared_work():
+    cfg = read_config()
+    cfg["limits"]["result_ms"] = 20
+    s = stream()
+    s["processing_start"][99] += .003
+    row = trial(s)
+    case = dict(streams=[row], cleanup="clean")
+    assert row["max_before_work_ms"] == pytest.approx(5)
+    assert processing_limit([case], cfg)["ms"] == pytest.approx(15)
+    cfg["limits"]["check_delays"] = False
+    assert processing_limit([case], cfg)["ms"] == pytest.approx(45)
+    case["streams"].append(dict(row, loop_ms=100))
+    assert processing_limit([case], cfg) == dict(ms=pytest.approx(100/3), reason="worker")
+    cfg["repeats"] = 2
+    assert processing_limit([case], cfg) is None
+    other = dict(case, streams=[dict(row, max_before_work_ms=51)])
+    assert processing_limit([case, other], cfg)["ms"] == 0
+
+
+@pytest.mark.parametrize("bad", [
+    {"gaps": 1}, {"missing": 1}, {"unfinished": 1}, {"update_pending": True},
+    {"max_before_work_ms": None}, {"max_before_work_ms": -1}, {"loop_ms": None},
+])
+def test_unreliable_measurements_have_no_processing_estimate(bad):
+    row = dict(trial(stream()), **bad)
+    assert processing_limit([dict(streams=[row], cleanup="clean")], read_config()) is None

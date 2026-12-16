@@ -89,7 +89,7 @@ def _archive(d):
     measures = [("drift_ppm", "Rate ppm", "drift_ppm", "Sampling rate"),
                 ("peak_drift_ms", "Drift", "drift_ms", "Accumulated drift"),
                 ("age" + suffix, "Read " + unit, "age_ms", "Sample age"),
-                ("newest_max_ms" if strict else "newest_age_ms", "Latest in read " + unit, None, ""),
+                ("newest_max_ms" if strict else "newest_age_ms", "Last sample to app " + unit, None, ""),
                 ("latency" + suffix, "Transit " + unit, "latency_ms", "Transport latency"),
                 ("result" + suffix, "Result " + unit, "result_ms", "Result age")]
     measures = [m for m in measures if any(s.get(m[0]) is not None for s in rows)]
@@ -133,15 +133,15 @@ def _indicator(p, d):
     a, limits = p["before"], d["limits"]
     cause = p["cause"]
     if cause == "Blocking read" and limits.get("max_gap_ms") and (a["max_gap"] or 0) > limits["max_gap_ms"]:
-        return "max_gap", "Longest wait for data", limits["max_gap_ms"], " ms"
+        return "max_gap", "Gap between deliveries", limits["max_gap_ms"], " ms"
     if cause == "Long pause" or (cause == "Within limits" and not limits.get("check_delays", True)):
         bound = limits.get("max_gap_ms")
         if bound is None and len(set(p["rates"])) == 1:
             bound = max(250, 4000 / p["rates"][0])
-        return "max_gap", "Longest wait for data", bound, " ms"
+        return "max_gap", "Gap between deliveries", bound, " ms"
     if cause in ("Source time stamps", "Discontinuity") and d["mode"] == "real":
         if a["skipped"]:
-            return "skipped", "Skipped updates", 0, ""
+            return "skipped", "Missed calculations", None if limits.get("persistence_ms") else 0, ""
         return None, "Check sample times", None, ""
     if cause in ("Recovery unverified", "Connection", "Sync unverified", "Window incomplete", "Untested", "Clock alignment"):
         return None, "No reliable measurement", None, ""
@@ -153,7 +153,7 @@ def _indicator(p, d):
         return "ppm", "Rate error", limits["drift_ppm"], " ppm"
     indicators = {
         "Source drift": ("drift", "Accumulated drift"), "Stream skew": ("sync", "Signal alignment"),
-        "Stamp jitter": ("timestamp", "Time stamp error"), "Missed updates": ("skipped", "Skipped updates"),
+        "Stamp jitter": ("timestamp", "Time stamp error"), "Missed updates": ("skipped", "Missed calculations"),
         "Discontinuity": ("missing", "Missing samples"), "Changed signal": ("mismatches", "Changed rows"),
         "Consumer delay": ("result", "Recording to feedback")}
     if cause in indicators:
@@ -165,11 +165,11 @@ def _indicator(p, d):
     elif a["latency"] is None or ((a["age"] or 0) > limits["age_ms"] and a["latency"] <= limits["latency_ms"]):
         key, name = "age", "Recording to app"
     else:
-        key, name = "latency", "Delivery time"
+        key, name = "latency", "Send to app"
+    if key == "skipped" and limits.get("persistence_ms"):
+        return key, name, None, ""
     if key in ("missing", "skipped", "mismatches"):
         return key, name, 0, ""
-    if key == "age" and limits.get("freshness"):
-        name = "Latest in read → app"
     return key, name, limits[key+"_ms"], " ms"
 
 
@@ -203,7 +203,7 @@ def _finding(p, d):
             tip = "Some delays remain. Repeat for longer before adopting the change."
     if p["level"] == "fail" and p.get("remaining") not in (None, p["cause"]):
         other, tip = finding(p["remaining"], d)
-        change += f" {other} on retry."
+        change += f" {other} after changes."
     return title, change, tip
 
 
@@ -212,12 +212,14 @@ def _badge(level):
 
 
 def _label(p, many):
-    return escape(p["label"]) + (f' · {fmt(p["work_ms"])} ms of work' if many else "")
+    return escape(p["label"]) + (f' · {fmt(p["work_ms"])} ms processing' if many else "")
 
 
 def _values(p, d):
     key, label, limit, unit = _indicator(p, d)
     target = ("≤ " if limit else "") + fmt(limit) + unit if limit is not None else "—"
+    if key == "skipped" and limit is None:
+        target = "Delay rule"
     def cell(data):
         v = data.get(key) if data else None
         if v is None:
@@ -229,7 +231,7 @@ def _values(p, d):
 
 def _episode(event):
     check = {"pause": "delivery gaps", "latency": "send to app", "age": "recording to app",
-             "result": "feedback", "skipped": "skipped updates"}[event["check"]]
+             "result": "feedback", "skipped": "missed calculations"}[event["check"]]
     state = {"brief": "Brief · within tolerance", "persistent": "Continuous delay",
              "frequent": "Too frequent", "strict": "Strict limit", "unresolved": "Recovery unconfirmed"}[event["state"]]
     style = "briefdelay" if event["state"] in ("brief", "unresolved") else "over"
@@ -238,67 +240,81 @@ def _episode(event):
             f'({fmt(round(share, 1))}%) · longest sequence {fmt(round(event["longest_ms"], 2))} ms')
 
 
-def _loop(p, d):
-    """Report the slowest observed tails. Never infer a new pass from a suggested limit."""
-    a, b = p["before"].get("loop"), (p["after"] or {}).get("loop")
-    current = b if p["after"] else a
-    if not (a or b):
+def _advice(p):
+    """Distinguish a measured setting from an estimated processing budget."""
+    limit = p.get("processing_limit")
+    if not limit or p["level"] == "unknown":
         return ""
+    ms = math.floor(limit["ms"] * 100 + 1e-7) / 100
+    when = "after changes" if p["after"] else "with original settings"
+    if not ms:
+        title = "No processing margin remained on the slowest update."
+        tip = "Reduce waiting at the sender and receiver."
+    else:
+        title = f"Aim for processing below {fmt(ms)} ms per signal per calculation."
+        tip = "If needed, process fewer channels or calculate less often."
+    if limit["reason"] == "worker":
+        reason = f'One processing loop serves {len(p["channels"])} signals.'
+    else:
+        reason = (f'Time available {fmt(limit["budget"])} ms · '
+                  f'Longest wait to start {fmt(round(limit["spent"], 2))} ms.')
+    if (p["after"] or p["before"])["skipped"]:
+        tip = "Try sending data more often or requesting results less often."
+    return (f'<div class="advice"><strong>{title}</strong> {tip}'
+            f'<small>Estimate {when} for timely results · {reason} Tested at {fmt(p["work_ms"])} ms. '
+            'Verify any new setting.</small></div>')
+
+
+def _loop(p, d):
+    a, b = p["before"].get("loop"), (p["after"] or {}).get("loop")
+    if not (a or b):
+        return _advice(p)
     sample = a or b
     period = fmt(sample["low"]) if sample["low"] == sample["high"] else fmt(sample["low"])+"–"+fmt(sample["high"])
-    lines = [f'<div class="cycle"><strong>Feedback within one update · {period} ms</strong>']
-    for label, x in (("Baseline", a), ("Retry", b)):
+    lines = [f'<div class="cycle"><strong>Feedback within one update interval · {period} ms</strong>']
+    for label, x in (("Original settings", a), ("After changes", b)):
         if not x:
             continue
         pct = x["coverage"]
         color = "ok" if pct == 100 else "caution"
         score = "&gt;99.9" if 99.9 < pct < 100 else fmt(round(pct, 1))
         lines.append(f'<div class="cycleRow"><b>{label}</b><span><i class="{color}" style="width:{pct:.3f}%"></i></span>'
-                     f'<b>{score}%</b><div>Window at app {fmt(round(x["arrival"], 2))} · Work {fmt(round(x["work"], 2))} · '
-                     f'Feedback {fmt(round(x["feedback"], 2))} ms</div></div>')
-    if not current or p["level"] == "unknown":
-        tip = "Verify the signal and repeat before choosing a feedback limit."
-    elif (p["after"] or p["before"])["skipped"]:
-        tip = "A longer deadline cannot restore skipped updates."
-        if current["work"] >= current["low"] and len(p["channels"]) == 1:
-            tip += f' Reduce work or test a {math.ceil(current["peak"])} ms loop based on the observed peak.'
-        else:
-            tip += " Check sender grouping and reduce work per update."
-    elif p["level"] == "fail":
-        tip = "Resolve the failed checks before choosing a feedback limit."
-    elif current["updates"] < 20:
-        tip = "Repeat with at least 20 outputs per signal before choosing a feedback limit."
-    else:
-        bound = math.ceil(current["peak"])
-        tip = f'Try <b>{bound} ms</b> for feedback if the application allows it. Observed peak {fmt(current["peak"])} ms.'
-        if current["coverage"] < 100:
-            tip += " For a result within every update, reduce delays or test a slower loop."
-    detail = "Worst signal and repeat per metric. " if len(p["channels"]) > 1 or d["repeats"] > 1 else ""
-    lines.append(f'<div>{tip}</div><small>{detail}Times are separate p95 values. Skips count as misses.</small></div>')
-    return "".join(lines)
+                     f'<b>{score}%</b><div>Slowest feedback {fmt(round(x["peak"], 2))} ms</div></div>')
+    missed = (p["after"] or p["before"])["skipped"]
+    text = "Missed calculations count as late."
+    if missed and not p["after"]:
+        text = f'Missed calculations across all runs · {fmt(missed)}. These count as late.'
+    if len(p["channels"]) > 1 or d["repeats"] > 1:
+        text += " Worst result per metric across signals and runs."
+    if sample["low"] != sample["high"]:
+        text += " Each signal rounds the update interval to whole samples."
+    lines.append(f'<small>{text}</small></div>')
+    return "".join(lines) + _advice(p)
 
 
-def _table(d, points, many, *, combined=False):
+def _table(d, points, many, *, combined=False, compact=False):
     lines = []
     previous = None
     for p in points:
         title, change, tip = _finding(p, d)
         what, goal, first, retry = _values(p, d)
         advice = (change + " " + tip).strip()
+        if not p["after"]:
+            retry = "Not needed" if p["level"] == "pass" else "Not run"
         label = _label(p, many)
         if combined:
             label = _title(d) + " · " + label
         lines.append(f'<tr><td><strong>{label}</strong><small>{what}</small></td>'
-                     f'<td data-k="Target">{goal}</td><td data-k="Baseline">{first}</td>'
-                     f'<td data-k="Retry">{retry}</td><td>{_badge(p["level"])}</td></tr>')
+                     f'<td data-k="Allowed limit">{goal}</td><td data-k="Original settings">{first}</td>'
+                     f'<td data-k="After changes">{retry}</td><td>{_badge(p["level"])}</td></tr>')
         if p["level"] != "pass" and (combined or previous != (title, advice)):
             lines.append(f'<tr class="action"><td colspan="5"><b>{title}.</b> {advice}</td></tr>')
         notices = []
-        for phase, values in (("Baseline", p["before"]), ("Retry", p["after"])):
+        for phase, values in (("Original settings", p["before"]), ("After changes", p["after"])):
             alert = (values or {}).get("alert")
             if alert:
                 notices.append(phase + " · " + _episode(alert))
-        if notices:
+        if notices and not compact:
             lines.append(f'<tr class="action"><td colspan="5">{"<br>".join(notices)}</td></tr>')
         previous = (title, advice) if p["level"] != "pass" else None
     if combined:
@@ -307,8 +323,8 @@ def _table(d, points, many, *, combined=False):
 
 
 def _wrap(body):
-    return ('<table class="outcomes"><thead><tr><th>Setting &amp; check</th><th>Target</th>'
-            '<th>Baseline</th><th>Retry</th><th>Result</th></tr></thead><tbody>'
+    return ('<table class="outcomes"><thead><tr><th>Setting &amp; check</th><th>Allowed limit</th>'
+            '<th>Original settings</th><th>After changes</th><th>Result</th></tr></thead><tbody>'
             + body + "</tbody></table>")
 
 
@@ -322,7 +338,7 @@ def _profile(d, many):
         mode = f'{p["block_samples"]} samples per calculation'
     else:
         return "Receive only"
-    return mode if many else mode + f' · {fmt(p["delay_ms"])} ms of processing per update'
+    return mode if many else mode + f' · {fmt(p["delay_ms"])} ms of processing per signal'
 
 
 def _matrix(points, many):
@@ -334,7 +350,7 @@ def _matrix(points, many):
         rates = sorted({p["rates"][0] for p in rows})
         lookup = {coordinates(p)[:2]:p for p in rows}
         if many:
-            maps.append(f'<div class="matrixlabel">{fmt(cost)} ms of processing per update</div>')
+            maps.append(f'<div class="matrixlabel">{fmt(cost)} ms of processing per signal</div>')
         for start in range(0, len(rates), 8):
             group = rates[start:start+8]
             cells = ['<span></span>'] + [f'<span>{fmt(v)} Hz</span>' for v in group]
@@ -358,14 +374,17 @@ def _bars(points, d, line):
     if key is None:
         return ""
     metric = {"result": "Recording to feedback", "latency": "Send to app", "age": "Recording to app",
-              "max_gap": "Longest wait for data"}[key]
+              "max_gap": "Gap between deliveries"}[key]
     target = d["limits"].get(key+"_ms")
     if target is None:
         return ""
     scale = max([.01, target]+[abs(p[phase][key]) for p in points for phase in ("before", "after")
                                if p[phase] and p[phase].get(key) is not None])*1.2
+    if "persistence_ms" in d["limits"]:
+        metric += " peak"
     caption = ["Channels", "Sampling rate (Hz)", "Processing time (ms)"][axis]
     bars = []
+    has_brief = False
     paired = any(p["after"] for p in points)
     for p in points:
         x = fmt(coordinates(p)[axis])
@@ -377,12 +396,13 @@ def _bars(points, d, line):
                 continue
             value = fmt(y if abs(y-target)<.01 else round(y, 2))
             brief = p[phase].get("alert", {}).get("state") == "brief"
+            has_brief |= brief and y > target
             color = ("caution" if brief else "late") if y > target else "ok" if y >= 0 else "uncertain"
             group.append(f'<span class="bar {phase} {color}" style="height:{100*max(0,y)/scale:.3f}%">'
                          f'<i>{value}</i></span>')
         verdict = SYMBOL[p["level"]]
         bars.append(f'<div class="column">{"".join(group)}<strong>{x} {verdict}</strong></div>')
-    legend = "Left = baseline · striped = retry · " if paired else "Baseline · "
+    legend = "Solid = original settings · stripes = after changes · " if paired else "Original settings · "
     info = ""
     if key == "max_gap":
         info = '<div class="scope">Bars show pauses only. Symbols below include all checks, including missed updates.</div>'
@@ -390,7 +410,9 @@ def _bars(points, d, line):
         window = d["processing"].get("window_ms") or d["processing"].get("window_samples")
         start = "the most recent measurement in each window" if window else "each processed sample"
         info = f'<div class="scope">From {start} to the end of the calculation, including delivery and waiting.</div>'
-    return (f'<div class="plotlabel">{metric} (ms) · {legend}dashed line = {fmt(target)} ms target</div>'
+    if has_brief:
+        info = '<div class="scope">Amber shows a brief delay within tolerance. The symbol below each setting includes all checks.</div>'
+    return (f'<div class="plotlabel">{metric} (ms) · {legend}dashed line = {fmt(target)} ms limit</div>'
             + info + f'<div class="chartscroll"><div class="columns{" paired" if paired else ""}" style="--n:{len(bars)}">'
             f'{"".join(bars)}<div class="target" style="bottom:{100*target/scale:.3f}%"></div></div>'
             f'<div class="axis">{caption}</div></div>')
@@ -401,15 +423,14 @@ def _comparison(d, points, many):
     if not any(p["after"] for p in points):
         return ""
     limits = d["limits"]
-    fresh = limits.get("freshness")
-    columns = [("max_gap", "Longest wait", limits.get("max_gap_ms"))]
+    columns = [("max_gap", "Delivery gap", limits.get("max_gap_ms"))]
     if limits.get("check_delays", True):
-        columns.extend([("latency", "Send → app", limits["latency_ms"]),
-                        ("age", "Latest in read → app" if fresh else "Recording → app", limits["age_ms"]),
-                        ("result", "Recording → feedback", limits["result_ms"])])
+        columns.extend([("latency", "Send to app", limits["latency_ms"]),
+                        ("age", "Recording to app", limits["age_ms"]),
+                        ("result", "Recording to feedback", limits["result_ms"])])
     else:
-        columns.extend([("work", "Processing", None), ("latency", "Send → app", None)])
-    columns.append(("skipped", "Skipped updates", None if limits.get("persistence_ms") else 0))
+        columns.extend([("work", "Processing", None), ("latency", "Send to app", None)])
+    columns.append(("skipped", "Missed calculations", None if limits.get("persistence_ms") else 0))
     phases = []
     for p in points:
         if not p["after"]:
@@ -432,7 +453,7 @@ def _comparison(d, points, many):
     heads = ["Setting"]
     for key, name, limit in columns:
         unit = "" if key == "skipped" else " ms"
-        target = "Reference" if limit is None else "≤ " + fmt(limit) + unit
+        target = ("Total" if key == "skipped" else "For reference") if limit is None else "≤ " + fmt(limit) + unit
         heads.append(name + "<small>" + target + "</small>")
     lines = ["<tr>" + "".join(f"<th>{name}</th>" for name in heads) + "</tr>"]
     for p, a, b in phases:
@@ -452,9 +473,11 @@ def _comparison(d, points, many):
             cells.append(f'<td data-label="{name}{target}">{value(x, a)} → {value(y, b)}<small>{change}</small></td>')
         lines.append("<tr>" + "".join(cells) + "</tr>")
     timing = "Timing peaks" if "persistence_ms" in limits and limits.get("check_delays", True) else "Timing"
-    return (f'<div class="matrixlabel">{timing} · Baseline → retry · change below each pair</div>'
+    note = ('A missed calculation means a scheduled result was never computed. The signal samples may still have arrived.'
+            if any(k == "skipped" for k, _, _ in columns) else "Times in milliseconds.")
+    return (f'<div class="matrixlabel">{timing} · Original settings → After changes · change below each pair</div>'
             '<table class="delta">' + "".join(lines) + '</table>'
-            '<div class="scope">Times in ms. A minus sign means less time or fewer skips. Skips are totals.</div>')
+            f'<div class="scope">{note}</div>')
 
 
 def _warnings(d):
@@ -495,11 +518,11 @@ def _timing_counts(d):
     if not d["limits"].get("check_delays", True):
         return ""
     lines = []
-    for cases, label in ((d["cases"], "Baseline"), (d["retests"], "Retry")):
+    for cases, label in ((d["cases"], "Original settings"), (d["retests"], "After changes")):
         if len(cases) < 2:
             continue
         tests = []
-        for field, issue, title in [("age_ms", "Sample age", "read"), ("result_ms", "Result age", "result")]:
+        for field, issue, title in [("age_ms", "Sample age", "recording to app"), ("result_ms", "Result age", "feedback")]:
             measured = [c for c in cases if any(s.get(field) is not None for s in c["streams"])]
             if measured:
                 failed = sum(any(issue in msg and "exceeds" in msg for s in c["streams"]
@@ -517,7 +540,7 @@ def _checks(d, p):
     shown = _indicator(p, d)[0]
     rows = []
     for key, name, limit in [
-            ("max_gap", "Longest wait for data", "max_gap_ms"),
+            ("max_gap", "Gap between deliveries", "max_gap_ms"),
             ("sync", "Signal alignment", "sync_ms"), ("drift", "Accumulated drift", "drift_ms"),
             ("latency", "Send to app", "latency_ms"), ("age", "Recording to app", "age_ms"),
             ("result", "Recording to feedback", "result_ms")]:
@@ -527,8 +550,6 @@ def _checks(d, p):
             continue
         if key == "max_gap" and p["after"]:
             continue
-        if key == "age" and d["limits"].get("freshness"):
-            name = "Latest in read → app"
         if key == shown or p["before"].get(key) is None:
             continue
         target = d["limits"][limit]
@@ -544,13 +565,10 @@ def _checks(d, p):
     if not rows:
         return ""
     note = ""
-    if d["limits"].get("check_delays", True):
-        if d["processing"].get("window_ms") or d["processing"].get("window_samples"):
-            note = '<p class="scope">Feedback delay starts at the most recent measurement in a window and ends after processing.</p>'
-    elif p["before"].get("work") is not None and not p["after"]:
+    if not d["limits"].get("check_delays", True) and p["before"].get("work") is not None and not p["after"]:
         note = (f'<p class="scope">Processing per signal · requested {fmt(p["work_ms"])} ms · '
                 f'measured {fmt(p["before"]["work"])} ms (p95). '
-                f'Skipped updates · {p["before"]["skipped"]}</p>')
+                f'Missed calculations · {p["before"]["skipped"]}</p>')
     timing = "Timing peaks" if "persistence_ms" in d["limits"] else "Timing"
     if p["after"]:
         timing = "Signal checks"
@@ -566,6 +584,50 @@ def _title(d):
     return "Single signal test" if len(d["operating_points"][0]["channels"]) == 1 else "Synchronization"
 
 
+def _tolerances(d, points, short=False):
+    limits, work = d["limits"], d["processing"]
+    rates = {r for p in points for r in p["rates"]}
+    gaps = {limits.get("max_gap_ms", max(250, 4000 / r)) for r in rates}
+    gap = fmt(min(gaps)) if len(gaps) == 1 else fmt(min(gaps)) + "–" + fmt(max(gaps))
+    items = [("Gap between deliveries", gap, "Time without new data")]
+    more = [f'Drift {fmt(limits["drift_ms"])} ms', f'Rate error {fmt(limits["drift_ppm"])} ppm']
+    if limits.get("check_delays", True):
+        sample = "Last sample in each delivery" if limits.get("freshness") else "Every sample"
+        items.append(("Recording to app", fmt(limits["age_ms"]), sample))
+        window = work.get("window_ms") or work.get("window_samples")
+        if window or any(p["work_ms"] for p in points):
+            start = "End of window" if window else "Each sample"
+            items.append(("Recording to feedback", fmt(limits["result_ms"]), start + " to result"))
+        if d["mode"] == "simulated" or any(s.get("latency_ms") is not None for c in d["cases"] for s in c["streams"]):
+            more.append(f'Send to app {fmt(limits["latency_ms"])} ms')
+    if len(points[0]["channels"]) > 1:
+        items.append(("Signal alignment", fmt(limits["sync_ms"]), "Same event across devices"))
+    if d.get("simulation", {}).get("jitter_periods"):
+        more.append(f'Timestamp error {fmt(limits["timestamp_ms"])} ms')
+    if d.get("recovery", {}).get("cpu_percent"):
+        more.append(f'CPU {fmt(d["recovery"]["cpu_percent"])}% of one core')
+    duration = limits.get("persistence_ms")
+    if duration is not None:
+        rule = (f'Delays fail at {fmt(duration)} ms in a row or over 5% late (at least 3) per signal and check.'
+                if duration else "A single late observation fails the check.")
+    elif not limits.get("check_delays", True):
+        rule = "Recording delays are not graded."
+    elif d["strict_timing"]:
+        rule = "Largest delay per signal."
+    elif limits.get("freshness"):
+        rule = "Peak recording delays and p95 send delay."
+    else:
+        rule = "Delays use p95 per signal. Gaps use the longest wait."
+    if duration is not None and not limits.get("check_delays", True):
+        rule += " Recording delays are not graded."
+    if short:
+        values = " · ".join(f"{key} {value} ms" for key, value, _ in items)
+        return f'<tr class="action"><td colspan="5"><b>Tolerances</b> · {values}. {rule}</td></tr>'
+    fields = "".join(f'<div>{key}<b>{value} ms</b><small>{hint}</small></div>' for key, value, hint in items)
+    return ('<div class="tolerances"><strong>Tolerances</strong><div class="toleranceList">' + fields +
+            '</div><small>' + " · ".join(more) + '</small><small>' + rule + '</small></div>')
+
+
 def _overview(d, combined):
     points = [dict(p, work_ms=p.get("work_ms", d["processing"]["delay_ms"])) for p in d["operating_points"]]
     many = len({p["work_ms"] for p in points}) > 1
@@ -574,25 +636,11 @@ def _overview(d, combined):
         for line in lines:
             line["context"] = escape(points[0]["label"])
     mode = "Local simulation" if d["mode"] == "simulated" else "Live LSL"
-    rule = "Largest delay" if d["strict_timing"] else "Worst p95 across signals and repeats"
-    if not d["limits"].get("check_delays", True):
-        rule = "No feedback deadline"
-    elif d["limits"].get("freshness"):
-        rule = "Largest delay for the most recent measurement in each read and each feedback calculation"
-    if "persistence_ms" in d["limits"]:
-        duration = d["limits"]["persistence_ms"]
-        rule = (f'Fail at {fmt(duration)} ms continuous or over 5% late (allow two)' if duration else "Fail on any delay")
-        if d["limits"].get("check_delays", True):
-            rule += f' · To app {fmt(d["limits"]["age_ms"])} ms'
-            if d["processing"].get("delay_ms") or d["processing"].get("window_ms") or d["processing"].get("window_samples"):
-                rule += f' · Feedback {fmt(d["limits"]["result_ms"])} ms'
-    if "max_gap_ms" in d["limits"]:
-        rule = f'Gap limit {fmt(d["limits"]["max_gap_ms"])} ms · {rule}'
     head = f'<div class="trialtitle">{_title(d)}</div>'
-    setup = f'{mode} · {_profile(d, many)} · {fmt(d["duration"])} s × {d["repeats"]} · {rule}'
+    setup = f'{mode} · {_profile(d, many)} · {fmt(d["duration"])} s × {d["repeats"]}'
     if d.get("archived"):
         setup += " · Saved CSV with original verdicts"
-    out = [head, f'<div class="scope">{setup}</div>']
+    out = [head, f'<div class="scope">{setup}</div>', _tolerances(d, points)]
     details = []
     trends = [f'<div class="trend"><strong>{v["context"]}</strong> · {describe(v)}</div>' for v in lines]
     out.extend(trends[:1])
@@ -622,7 +670,7 @@ def _overview(d, combined):
             details.append(_table(d, points, many))
     else:
         focus = points
-    out.append(_table(d, focus, many))
+    out.append(_table(d, focus, many, compact=len(focus) < len(points)))
     if len(points) == 1:
         out.append(_loop(points[0], d))
         out.append(_checks(d, points[0]))
@@ -637,11 +685,11 @@ def _overview(d, combined):
             if clean:
                 best = max(clean, key=lambda p: p["work_ms"])
                 phase = " after changes" if best["after"] else ""
-                out.append(f'<div class="matrixlabel">Highest tested work with every result within one update{phase} · '
+                out.append(f'<div class="matrixlabel">Highest tested processing time with all results within one update{phase} · '
                            f'{fmt(best["work_ms"])} ms per signal</div>' + _loop(best, d))
     if combined and len(points) <= 3:
         details.extend(out[1:])
-        out = [_table(d, points, many, combined=True)]
+        out = [_tolerances(d, points, short=True), _table(d, points, many, combined=True)]
     extra = details if combined or len(points) > 4 else out
     extra.append(_comparison(d, points, many))
     extra.append(_warnings(d))
@@ -673,7 +721,7 @@ def sheet(runs):
                  ("fail", tally["fail"], "Failed"),
                  ("unknown", total - tally["pass"] - tally["fail"], "Review / unfinished")]
         legend = "".join(f'<span class="verdict {k}"><b>{n}</b>{label}</span>' for k, n, label in stats)
-        sections.insert(0, '<div class="scope">! Over target · Times in ms</div>')
+        sections.insert(0, '<div class="scope">! Over limit · Times in ms</div>')
     else:
         legend = "".join(f'<span class="verdict {k}">{SYMBOL[k]} {counts[k]} {v}</span>'
                          for k, v in LEVEL.items() if counts[k])
@@ -681,11 +729,11 @@ def sheet(runs):
         legend += '<span class="verdict unknown">Stopped early</span>'
     extra = ('<details class="numeric"><summary>All measurements and trends by setting</summary>'
              + "".join(details) + '</details>') if details else ""
-    note = "Each repeat must pass. Retries record again."
+    note = "Each repeat must pass."
+    if any(d.get("retests") for d in runs):
+        note += " We tested changes in a new recording with the same tolerances."
     if any("max_gap_ms" in d["limits"] for d in runs):
-        note += " Wait includes the start and end of recording."
-    if any("persistence_ms" in d["limits"] for d in runs):
-        note += " Each check is graded per signal and repeat. The worst episode is shown per phase."
+        note += " Gaps include waiting at the start and end."
     if "p95" in "".join(sections):
         note += " The p95 is the time at the 95% mark when delays are sorted."
     return ('<div id="sheet"><div class="sheethead"><b><span>∿</span> LSL Bench</b><div>TEST RESULTS</div></div>'

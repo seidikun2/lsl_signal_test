@@ -388,10 +388,14 @@ def _stream(s, simulated, limits, strict_timing=False):
     if waiting is not None and np.isfinite(waiting + service).any():
         reliable = (result_age is not None and ordered and np.all(np.diff(local) > 0)
                     and np.all(age >= 0))
-        if latest and r["step_samples"]:
+        if r["step_samples"]:
             interval = 1000 * r["step_samples"] / rate
             r["loop_ms"] = interval
-            if reliable:
+            if reliable and np.all(waiting[done] >= 0) and np.all(service[done] >= 0):
+                # Compare paired timestamps. Adding the largest delivery and queue
+                # delays would mix observations that need not occur together.
+                r["max_before_work_ms"] = float(np.max(started[done] - local[done]) * 1000)
+            if latest and reliable:
                 # A cycle starts at the most recent measurement in the window. Skips
                 # count against coverage even when every published result was fast.
                 r["loop_met"] = int((result_age[done] <= interval + resolution * 1000).sum())

@@ -67,44 +67,38 @@ function parseRange(text, kind) {
   return [...new Set(values)].sort((a,b)=>a-b);
 }
 
-function showTargets(){
-  const l=cfg.limits, fresh=l.freshness;
-  const target=n=>Number.isFinite(n)?number(n)+' ms':'—';
-  const result=$('#workMode').value==='read'?'':' · feedback '+target(l.result_ms);
-  const enabled=l.check_delays;
+function showTolerances(){
+  const l=cfg.limits, enabled=l.check_delays, timed=l.persistence_ms!=null;
+  const mode=$('#workMode').value, read=mode==='read';
+  $('[data-limit=result_ms]').nextElementSibling.textContent=mode==='window'?'From the end of the window to the result':'From each sample to its result';
   $('#extraLimits').checked=enabled;
-  const timed=l.persistence_ms!=null;
-  const policy=timed?(l.persistence_ms?'Continuous for '+target(l.persistence_ms):'Any delay'):'Original rule';
-  $('#targets').textContent=policy+(enabled?' · app '+target(l.age_ms)+result:'');
-  $('#policy').textContent=timed?'0 flags any overrun. Otherwise, brief delays are allowed. More than 5% late fails too, with two exceptions allowed per check.':
-    'Original peak or percentile rules. Enter 3000 to allow brief delays.';
-  $('#deadlines').hidden=$('#deadlineHelp').hidden=!enabled;
+  $('#sampleRule').textContent=l.freshness?'From the last sample in each delivery':'From each sample in a delivery';
+  if(l.max_gap_ms==null){
+    const rates=stress()?cfg.sweep.rates:senders().map(s=>s.rate);
+    const limits=rates.map(rate=>Math.max(250,4000/rate));
+    $('#pause').placeholder=new Set(limits).size>1?'By rate':number(limits[0]??250);
+  }
+  $('#policy').textContent=timed?(l.persistence_ms===0?'One overrun fails the check.':
+    'Delays fail at '+msText(l.persistence_ms)+' in a row or over 5% late (at least 3) per signal and check.'):
+    'Original rules. Open More tolerances to allow brief delays.';
+  $('#deadlines').hidden=!enabled;
   $('#strict').parentElement.hidden=timed||!enabled;
-  for(const key of ['age_ms','latency_ms','result_ms']){
-    const field=$('[data-limit="'+key+'"]');
-    if(field)field.parentElement.hidden=!enabled||(key==='result_ms'&&$('#workMode').value==='read');
+  const hidden={age_ms:!enabled,latency_ms:!enabled,result_ms:!enabled||read,
+    sync_ms:stress()||senders().length<2,timestamp_ms:!simulated()};
+  for(const field of document.querySelectorAll('[data-limit]')){
+    field.parentElement.hidden=!!hidden[field.dataset.limit];
   }
-  $('#timingRule').value=fresh?'fresh':'all';
-  $('#ruleHint').textContent=timed?'Loss, drift and alignment still have separate checks.':fresh?
-    'Check the most recent sample in each read and every result. Early and late times both count.':
-    (cfg.strict_timing?'Check the largest delay in each run.':'Use p95, the time at the 95% mark when delays are sorted. A few can be slower.');
-  $('#strictText').textContent=fresh?'Use peaks for other delays too':'Fail on any delay above its limit';
+  $('#timingRule').value=l.freshness?'fresh':'all';
+  $('#strictText').textContent=l.freshness?'Use peaks for other delays too':'Fail on any delay above its limit';
 }
+$('#editLimits').onclick=()=>{
+  const section=$('#criteria');
+  section.hidden=!section.hidden;
+  $('#editLimits').setAttribute('aria-expanded',String(!section.hidden));
+  $('#editLimits').textContent=section.hidden?'More tolerances':'Show less';
+};
 $('#extraLimits').onchange=e=>{cfg.limits.check_delays=e.target.checked;updatePlan()};
-$('#timingRule').onchange=e=>{cfg.limits.freshness=e.target.value==='fresh';showTargets()};
-function preset(freshness,age_ms,result_ms){
-  Object.assign(cfg.limits,{freshness,age_ms,result_ms,latency_ms:freshness?250:5});
-  if(freshness&&cfg.limits.persistence_ms==null){
-    cfg.limits.persistence_ms=3000;
-    $('#persistence').value='3000';
-    cfg.strict_timing=$('#strict').checked=false;
-  }
-  for(const field of $('#limits').querySelectorAll('input'))field.value=cfg.limits[field.dataset.limit];
-  updatePlan();
-}
-$('#freshPreset').onclick=()=>preset(true,250,500);
-$('#benchPreset').onclick=()=>preset(false,15,25);
-
+$('#timingRule').onchange=e=>{cfg.limits.freshness=e.target.value==='fresh';showTolerances()};
 $('#exampleSignal').onchange=updatePlan;
 $('#preview').onclick=measureLive;
 $('#instant').onclick=()=>{
@@ -114,27 +108,28 @@ $('#instant').onclick=()=>{
 };
 
 function updatePlan(){
-  showTargets();
   const p=cfg.processing, method=$('#workMode').value, windowed=method==='window', read=method==='read';
   const byTime=windowed&&!p.window_samples;
   $('#workFields').hidden=$('#windowFields').hidden=read;
   $('#historyField').hidden=!windowed;
   $('#batchField').hidden=method!=='chunk'||!cfg.recovery.enabled;
-  $('#costName').textContent='Processing time (ms)';
-  $('#stepHint').textContent=windowed?'How often the application needs a new calculation.':'Wait for this many samples before calculating.';
+  $('#stepHint').textContent=byTime?'Calculate again using the last '+number(p.window_ms/1000)+' s of data.':
+    windowed?'New data needed for another result.':'Wait for this many samples before calculating.';
   $('#workSize').textContent=byTime?'Window (seconds)':'Window (samples)';
   $('#workStep').textContent=byTime?'Update every (ms)':windowed?'New samples per update':'Samples per calculation';
   inputError='';
   try{
+    showTolerances();
     if(!$('#persistence').validity.valid)throw Error('Use 0 to 60,000 ms for continuous delays.');
-    if(!$('#pause').validity.valid||!$('#pause').value)throw Error('Enter a positive pause limit in milliseconds.');
+    if(!$('#pause').validity.valid)throw Error('Enter a positive gap limit in milliseconds.');
+    if($('#tolerances input:invalid'))throw Error('Check the values in Tolerances.');
     if(!$('#duration').value||!$('#duration').validity.valid)throw Error('Use 1 to 3,600 seconds per run.');
     if(!$('#repeats').value||!$('#repeats').validity.valid)throw Error('Choose 1 to 50 repeats.');
     if(stress()){
       cfg.sweep.channels=parseRange($('#channels').value,'channels');
       cfg.sweep.rates=parseRange($('#rates').value,'sampling rates');
     }
-    if(!$('#push').validity.valid||!$('#pullSize').validity.valid)throw Error('Use whole groups of up to 4,096 samples, or leave blank for Auto.');
+    if((simulated()&&!$('#push').validity.valid)||!$('#pullSize').validity.valid)throw Error('Use whole groups of up to 4,096 samples, or leave blank for Auto.');
     if(!$('#timeout').value||!$('#timeout').validity.valid)throw Error('Use a receiver wait from 0 to 250 ms.');
     const times=read?[0]:parseRange($('#delay').value,'processing time');
     if(times.at(-1)>1000)throw Error('Processing time cannot exceed 1,000 ms.');
@@ -153,7 +148,7 @@ function updatePlan(){
     const extra=stress()?0:Math.max(0,...senders().map(s=>s.offset_s));
     $('#combinations').textContent=n+(n===1?' setting':' settings');
     $('#summary').textContent=runs+(runs===1?' run':' runs')+' · '+number((cfg.duration+extra)*runs)+' s of recording';
-    $('#estimate').textContent=cfg.recovery.enabled?'Plus setup and any retries.':'Plus setup time.';
+    $('#estimate').textContent=cfg.recovery.enabled?'Allow extra time for setup and corrections.':'Plus setup time.';
     estimateTiming(times,method);
     if(!stress()&&!senders().length){
       $('#summary').textContent='Waiting for a sender';
@@ -197,11 +192,7 @@ function render(){
   $('#skewField').hidden=stress();
   $('#sweepField').hidden=!stress();
   $('#faults').hidden=!simulated();
-  $('#pushLabel').textContent=simulated()?'Sender group size (samples)':'Device group size, if known (samples)';
-  $('#push').placeholder=simulated()?'Auto · about 4 ms per send':'Unknown';
-  $('#pushHelp').textContent=simulated()?
-    'Leave blank to adapt to the rate. Enter 1 for individual sends or 25 to send 25 samples together.':
-    'Optional estimate for the diagram. Only the device can change what it sends.';
+  $('#pushField').hidden=!simulated();
   $('#channels').value=cfg.sweep.channels.join(' ');
   $('#rates').value=cfg.sweep.rates.join(' ');
   $('#channels').oninput=$('#rates').oninput=$('#delay').oninput=updatePlan;
@@ -221,9 +212,12 @@ function render(){
       updatePlan();
     };
   }
-  const oldRates=stress()?cfg.sweep.rates:senders().map(v=>v.rate);
-  $('#pause').value=cfg.limits.max_gap_ms??Math.max(250,4000/Math.min(...oldRates));
-  $('#pause').oninput=e=>{cfg.limits.max_gap_ms=e.target.valueAsNumber;updatePlan()};
+  $('#pause').value=cfg.limits.max_gap_ms??'';
+  $('#pause').oninput=e=>{
+    if(e.target.value==='')delete cfg.limits.max_gap_ms;
+    else cfg.limits.max_gap_ms=e.target.valueAsNumber;
+    updatePlan();
+  };
   $('#persistence').value=cfg.limits.persistence_ms??'';
   $('#persistence').oninput=e=>{
     if(e.target.value==='')delete cfg.limits.persistence_ms;
@@ -236,10 +230,11 @@ function render(){
   $('#retry').checked=cfg.recovery.enabled;
   $('#retry').onchange=e=>{cfg.recovery.enabled=e.target.checked;updatePlan()};
   $('#strict').checked=cfg.strict_timing;
-  $('#strict').onchange=e=>{cfg.strict_timing=e.target.checked;showTargets()};
-  const labels={latency_ms:'Send to app (ms)',age_ms:'Recording to app (ms)',result_ms:'Recording to feedback (ms)',drift_ms:'Accumulated drift (ms)',drift_ppm:'Sampling rate error (ppm)',sync_ms:'Gap between signals (ms)',timestamp_ms:'Time stamp error (ms)'};
-  $('#limits').innerHTML=Object.entries(labels).filter(([k])=>!(k==='sync_ms'&&stress()||k==='timestamp_ms'&&!simulated())).map(([k,label])=>`<label>${label}<input type="number" step="any" min="0" data-limit="${k}" value="${cfg.limits[k]}"></label>`).join('');
-  $('#limits').querySelectorAll('input').forEach(el=>el.oninput=()=>{cfg.limits[el.dataset.limit]=el.valueAsNumber;updatePlan()});
+  $('#strict').onchange=e=>{cfg.strict_timing=e.target.checked;showTolerances()};
+  for(const field of document.querySelectorAll('[data-limit]')){
+    field.value=cfg.limits[field.dataset.limit];
+    field.oninput=()=>{cfg.limits[field.dataset.limit]=field.valueAsNumber;updatePlan()};
+  }
   processingControls();
   if(!stress())renderSenders();
   updatePlan();
@@ -255,7 +250,8 @@ document.querySelectorAll('[data-test]').forEach(button=>button.onclick=()=>{
 });
 function loadProfile(profile){
   cfg={...structuredClone(profile),real:cfg.real};
-  $('#reader').open=$('#advanced').open=$('#faults').open=$('#criteria').open=false;
+  $('#reader').open=$('#advanced').open=$('#faults').open=false;
+  if(!$('#criteria').hidden)$('#editLimits').click();
   expanded=false;
   render();
 }
@@ -281,7 +277,7 @@ async function reports(){
     </div>`+list.map(r=>`<div class="reportline">
     <input type="checkbox" class="choose" value="${esc(r.id)}" aria-label="Select ${esc(r.id)}" checked>
     <div><strong>${r.label?esc(r.label)+' · ':''}${r.mode==='real'?'Device test':r.test==='stress'?'Stress test':'Synchronization'} · ${r.mode==='real'?'Live LSL':'Simulated'}</strong>
-    <small>${new Date(r.created).toLocaleString('en-US')} · ${esc(r.completed)}/${esc(r.planned)} baseline trials${r.retests?' · '+esc(r.retests)+' retests':''}</small></div>
+    <small>${new Date(r.created).toLocaleString('en-US')} · ${esc(r.completed)}/${esc(r.planned)} original runs${r.retests?' · '+esc(r.retests)+' after changes':''}</small></div>
     <span class="pill ${esc(r.status)}">${states[r.status]}</span>${links(r.id,true)}</div>`).join('') :
     `<div class="empty">${icon('file')}<h2>No reports yet</h2><p>Start a test on the bench to generate your first report.</p></div>`;
   if(!list.length)return;

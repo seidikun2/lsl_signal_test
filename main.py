@@ -64,7 +64,7 @@ def main():
 
         data = execute(cfg, target, threading.Event(), update)
         decision = data.get("decision", data["status"])
-        print(f"{decision} | baseline {data['status']} | {len(data['retests'])} retests | {target / 'report.html'}")
+        print(f"{decision} | original settings {data['status']} | {len(data['retests'])} runs after changes | {target / 'report.html'}")
         return {"pass": 0, "recovered": 0, "fail": 1, "unknown": 3, "cancelled": 130}[decision]
     except KeyboardInterrupt:
         return 130
